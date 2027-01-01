@@ -231,10 +231,10 @@ async function handle(ws,m){
  if(m.type==='profile'){const q=await pool.query('SELECT * FROM duel_users WHERE id=$1',[uid]);if(q.rows[0]){ws.user=q.rows[0];sendProfile(ws)}return}
  if(m.type==='ads'){send(ws,'ads',await adsFor(uid));return}
  if(m.type==='reward'){
-  if(pendingDemoRewards.has(uid))return send(ws,'error',{message:'Your reward is already processing.'});
+  if(pendingDemoRewards.has(uid))return send(ws,'reward_error',{message:'Your reward is already processing.'});
   try{
    const current=await adsFor(uid);
-   if(current.left<=0)return send(ws,'error',{message:'You have used all five daily rewards.'});
+   if(current.left<=0)return send(ws,'reward_error',{message:'You have used all five daily rewards.'});
    const reward={ws,timer:null};pendingDemoRewards.set(uid,reward);
    send(ws,'demo_ad_started',{duration:5,chips:300});
    reward.timer=setTimeout(async()=>{
@@ -244,7 +244,7 @@ async function handle(ws,m){
      db=await pool.connect();
      await db.query('BEGIN');
      const count=await db.query("SELECT COUNT(*)::int AS n FROM duel_ad_rewards WHERE user_id=$1 AND created_at>NOW()-INTERVAL '24 hours'",[uid]);
-     if(Number(count.rows[0].n)>=5){await db.query('ROLLBACK');send(ws,'error',{message:'You have used all five daily rewards.'});return;}
+     if(Number(count.rows[0].n)>=5){await db.query('ROLLBACK');send(ws,'reward_error',{message:'You have used all five daily rewards.'});return;}
      const updated=await db.query('UPDATE duel_users SET bankroll=bankroll+300 WHERE id=$1 RETURNING *',[uid]);
      if(!updated.rows.length)throw Error('Player account not found.');
      const tid='demo-'+crypto.randomBytes(18).toString('hex');
@@ -254,13 +254,13 @@ async function handle(ws,m){
     }catch(e){
      if(db){try{await db.query('ROLLBACK')}catch{}}
      console.error('Demo reward failed',e);
-     send(ws,'error',{message:'The demo reward could not be credited. Please try again.'});
+     send(ws,'reward_error',{message:'The demo reward could not be credited. Please try again.'});
     }finally{
      if(db)db.release();
      if(pendingDemoRewards.get(uid)===reward)pendingDemoRewards.delete(uid);
     }
    },5000);
-  }catch(e){pendingDemoRewards.delete(uid);console.error('Could not start demo reward',e);send(ws,'error',{message:'The demo reward could not start. Please try again.'});}
+  }catch(e){pendingDemoRewards.delete(uid);console.error('Could not start demo reward',e);send(ws,'reward_error',{message:'The demo reward could not start. Please try again.'});}
   return;
  }
  if(m.type==='create'){
