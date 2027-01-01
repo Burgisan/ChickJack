@@ -34,29 +34,31 @@ async function getUser(token){if(typeof token!=='string'||token.length!==64)retu
 async function adsFor(uid){const q=await pool.query("SELECT COUNT(*) n FROM duel_ad_rewards WHERE user_id=$1 AND created_at>NOW()-INTERVAL '24 hours'",[uid]);return{daily:5,left:Math.max(0,5-Number(q.rows[0].n)),chips:100}}
 function sendProfile(ws){send(ws,'profile',{profile:profile(ws.user)})}
 function publicRoom(r){
- return {code:r.code,phase:r.phase,currentUserId:r.turn,players:r.players.map(p=>({userId:p.uid,name:p.name,online:!!p.ws,cards:p.cards,total:total(p.cards),held:p.held})),result:r.result||null,lastEmote:r.lastEmote||null};
+ return {code:r.code,phase:r.phase,currentUserId:r.turn,players:r.players.map(p=>({userId:p.uid,name:p.name,online:!!p.bot||!!p.ws,isBot:!!p.bot,cards:p.cards,total:total(p.cards),held:p.held})),result:r.result||null,lastEmote:r.lastEmote||null};
 }
 function broadcast(r){for(const p of r.players)send(p.ws,'room',{room:publicRoom(r)})}
 function code(){return crypto.randomBytes(3).toString('hex').toUpperCase().slice(0,5)}
 function draw(r){if(!r.deck.length)r.deck=shuffled();return r.deck.pop()}
-function removeQueue(uid){for(let i=queue.length-1;i>=0;i--)if(queue[i].uid===uid)queue.splice(i,1)}
+function removeQueue(uid){for(let i=queue.length-1;i>=0;i--)if(queue[i].uid===uid){const [entry]=queue.splice(i,1);if(entry.timer)clearTimeout(entry.timer)}}
 async function startMatch(r,a,b){
  const db=await pool.connect();
  try{
   await db.query('BEGIN');
   const reserved=[];
   for(const p of [a,b]){
+   if(p.bot){reserved.push(null);continue;}
    const q=await db.query('UPDATE duel_users SET bankroll=bankroll-50 WHERE id=$1 AND bankroll>=50 RETURNING id,username,bankroll,wins,losses,draws,net',[p.uid]);
    if(!q.rows.length)throw Error(p.name+' needs at least 50 chips to enter.');
    reserved.push(q.rows[0]);
   }
   await db.query('COMMIT');
-  for(let i=0;i<2;i++){const p=[a,b][i];p.ws.user=reserved[i];send(p.ws,'profile',{profile:profile(reserved[i])});p.ws.roomCode=r.code}
+  for(let i=0;i<2;i++){const p=[a,b][i];if(p.bot)continue;p.ws.user=reserved[i];send(p.ws,'profile',{profile:profile(reserved[i])});p.ws.roomCode=r.code}
   r.deck=shuffled();a.cards=[draw(r),draw(r)];b.cards=[draw(r),draw(r)];a.held=false;b.held=false;r.phase='play';
   const at=total(a.cards),bt=total(b.cards);
   r.turn=at===21||bt===21?null:r.players[crypto.randomInt(2)].uid;
   broadcast(r);
   if(at===21||bt===21)await settle(r,at===21&&bt===21?null:at===21?a.uid:b.uid,at===21&&bt===21?'Both opened on 21.':'Natural 21 on the opening deal.');
+  else scheduleBotTurn(r);
   return true;
  }catch(e){
   try{await db.query('ROLLBACK')}catch{}
@@ -71,6 +73,34 @@ async function newRoom(a,b){
  rooms.set(c,r);
  if(!(await startMatch(r,a,b)))rooms.delete(c);
 }
+function scheduleBotTurn(r){
+ if(r.phase!=='play'||!r.players.some(p=>p.bot)||!r.players.some(p=>p.uid===r.turn&&p.bot))return;
+ if(r.botTimer)clearTimeout(r.botTimer);
+ r.botTimer=setTimeout(async()=>{
+  r.botTimer=null;
+  if(r.phase!=='play'||r.actionBusy)return;
+  const bot=r.players.find(p=>p.bot),human=r.players.find(p=>!p.bot);
+  if(!bot||r.turn!==bot.uid)return;
+  r.actionBusy=true;
+  try{
+   const botTotal=total(bot.cards),humanTotal=total(human.cards);
+   // Simple 21 duel: follow the conventional hit-under-17 / stand-on-17 rule.
+   // If the human has already held, keep drawing only while behind.
+   const shouldDraw=botTotal<17||(human.held&&botTotal<humanTotal&&botTotal<21);
+   if(shouldDraw){
+    bot.cards.push(draw(r));
+    const t=total(bot.cards);
+    if(t>21)await settle(r,human.uid,'Dealer AI busts at '+t+'.');
+    else if(t===21)await settle(r,bot.uid,'Dealer AI hits 21.');
+    else await next(r,bot.uid);
+   }else{
+    bot.held=true;
+    await next(r,bot.uid);
+   }
+  }catch(e){console.error('Bot turn failed',e)}
+  finally{r.actionBusy=false}
+ },850);
+}
 function findRoom(ws){const r=ws.roomCode?rooms.get(ws.roomCode):null;return r&&r.players.some(p=>p.uid===String(ws.user.id))?r:null}
 function attachRoom(ws){const r=[...rooms.values()].find(x=>x.players.some(p=>p.uid===String(ws.user.id)));if(!r)return;const p=r.players.find(x=>x.uid===String(ws.user.id));if(p.ws&&p.ws!==ws)p.ws.roomCode=null;p.ws=ws;p.name=ws.user.username;ws.roomCode=r.code;broadcast(r)}
 async function settle(r,winner,reason){
@@ -81,12 +111,14 @@ async function settle(r,winner,reason){
  try{
   await db.query('BEGIN');
   for(const p of r.players){
+   if(p.bot)continue;
    const won=p.uid===winner,drawn=!winner;
    const payout=drawn?50:won?100:0;
    const netDelta=drawn?0:won?50:-50;
    await db.query('UPDATE duel_users SET bankroll=bankroll+$1,wins=wins+$2,losses=losses+$3,draws=draws+$4,net=net+$5 WHERE id=$6',[payout,won?1:0,(!won&&!drawn)?1:0,drawn?1:0,netDelta,p.uid]);
   }
-  const q=await db.query('SELECT id,username,bankroll,wins,losses,draws,net FROM duel_users WHERE id=ANY($1::bigint[])',[r.players.map(p=>p.uid)]);
+  const humanIds=r.players.filter(p=>!p.bot).map(p=>p.uid);
+  const q=humanIds.length?await db.query('SELECT id,username,bankroll,wins,losses,draws,net FROM duel_users WHERE id=ANY($1::bigint[])',[humanIds]):{rows:[]};
   await db.query('COMMIT');
   for(const row of q.rows){const p=byUid.get(String(row.id));if(p.ws){p.ws.user=row;send(p.ws,'profile',{profile:profile(row)})}}
   r.result={winnerId:winner,reason,deltaByUid:Object.fromEntries(r.players.map(p=>[p.uid,winner? (p.uid===winner?50:-50):0]))};
@@ -101,7 +133,7 @@ async function settle(r,winner,reason){
  }finally{db.release()}
 }
 async function leaderboard(){const q=await pool.query('SELECT username,bankroll,wins,losses,draws,net FROM duel_users ORDER BY bankroll DESC,net DESC LIMIT 20');return q.rows.map(x=>({...x,bankroll:Number(x.bankroll),wins:Number(x.wins),losses:Number(x.losses),draws:Number(x.draws),net:Number(x.net)}))}
-async function next(r,uid){if(r.phase!=='play')return;if(r.players.every(x=>x.held)){const a=total(r.players[0].cards),b=total(r.players[1].cards);await settle(r,a===b?null:a>b?r.players[0].uid:r.players[1].uid,a===b?'Both held on '+a+'.':'Closest to 21 wins.');return}const other=r.players.find(x=>x.uid!==uid);r.turn=other.held?uid:other.uid;broadcast(r)}
+async function next(r,uid){if(r.phase!=='play')return;if(r.players.every(x=>x.held)){const a=total(r.players[0].cards),b=total(r.players[1].cards);await settle(r,a===b?null:a>b?r.players[0].uid:r.players[1].uid,a===b?'Both held on '+a+'.':'Closest to 21 wins.');return}const other=r.players.find(x=>x.uid!==uid);r.turn=other.held?uid:other.uid;broadcast(r);scheduleBotTurn(r)}
 async function action(ws,msg){
  const r=findRoom(ws);if(!r||r.phase!=='play')throw Error('No active duel.');
  const p=r.players.find(x=>x.uid===String(ws.user.id));
@@ -167,7 +199,7 @@ async function handle(ws,m){
   const old=queue.findIndex(x=>x.uid===uid);if(old>=0)return send(ws,'error',{message:'Already searching.'});
   const opponent=queue.find(x=>x.ws.readyState===WebSocket.OPEN&&String(x.uid)!==uid);
   if(opponent){removeQueue(opponent.uid);const p={uid,name:ws.user.username,ws,cards:[],held:false};await newRoom(opponent,p)}
-  else{queue.push({uid,name:ws.user.username,ws,cards:[],held:false});send(ws,'error',{message:'Searching for an opponent…'})}return
+  else{const entry={uid,name:ws.user.username,ws,cards:[],held:false};queue.push(entry);send(ws,'error',{message:'Searching for an opponent… AI opponent will join if nobody is available.'});entry.timer=setTimeout(async()=>{if(!queue.includes(entry)||ws.readyState!==WebSocket.OPEN)return;removeQueue(uid);if(findRoom(ws))return;const bot={uid:'bot-'+crypto.randomBytes(8).toString('hex'),name:'Dealer AI',ws:null,bot:true,cards:[],held:false};await newRoom(entry,bot)},8000)}return
  }
  if(m.type==='action'){await action(ws,m);return}
  if(m.type==='leave'){await leave(ws);ws.roomCode=null;return}
