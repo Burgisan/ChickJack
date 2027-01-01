@@ -79,6 +79,20 @@ h1{font-size:clamp(34px,5vw,56px);line-height:1.04;letter-spacing:-.055em;margin
 .join-room{display:flex;gap:8px;padding-top:12px}.join-room .codeinput{min-width:0;flex:1;width:auto;text-align:left;letter-spacing:.12em}.join-room .btn{white-space:nowrap}
 .spectate-link{display:block;margin:16px auto 0;padding:7px 10px;background:transparent;color:#8190a4;font-size:10px;border:0;transition:color .15s}.spectate-link:hover{color:var(--green)}.spectate-link span{margin-left:5px}
 @media(max-width:560px){.match-finder{margin-top:20px}.find-match{min-height:70px}.private-room{padding:10px}.join-room .btn{padding:10px 11px}}
+/* Lobby matchmaking polish: preserve every existing action and control. */
+.lobby-actions{width:min(560px,100%);margin:24px auto 0;display:grid;grid-template-columns:1.15fr 1fr 1fr;gap:9px;align-items:stretch}
+.lobby-actions .btn{min-height:43px;padding:0 14px;border-radius:9px;display:inline-flex;align-items:center;justify-content:center;gap:7px;font-size:11px;letter-spacing:.025em;white-space:nowrap;transition:background .16s,border-color .16s,box-shadow .16s,transform .16s,color .16s}
+.lobby-actions .btn:hover:not(:disabled){transform:translateY(-1px)}
+.lobby-actions #quickBtn{grid-column:1/-1;min-height:57px;font-size:13px;letter-spacing:.02em;box-shadow:0 5px 18px #b7f36b20,inset 0 1px #ffffff70}
+.lobby-actions #quickBtn:hover{box-shadow:0 8px 24px #b7f36b30}
+.lobby-actions #createBtn{grid-column:1/2;background:#182231;border:1px solid #40516a;color:#e5edf7}
+.lobby-actions #createBtn:hover,.lobby-actions #joinBtn:hover{background:#202e40;border-color:#63768f;color:#fff}
+.lobby-actions .codeinput{grid-column:2/3;width:100%;min-width:0;height:43px;padding:0 12px;border-radius:9px;text-align:center;letter-spacing:.13em;background:#0d141e;border-color:#35445a;font-size:11px}
+.lobby-actions .codeinput:focus{border-color:var(--green);box-shadow:0 0 0 3px #b7f36b12}
+.lobby-actions #joinBtn{grid-column:3/4;background:#182231;border:1px solid #40516a;color:#e5edf7}
+.lobby-actions #spectateBtn{grid-column:1/-1;justify-self:center;min-height:34px;padding:0 14px;border-color:transparent;background:transparent;color:#8996a9;font-size:10px}
+.lobby-actions #spectateBtn:hover{color:var(--green);background:#b7f36b0a;border-color:#b7f36b20}
+@media(max-width:560px){.lobby-actions{grid-template-columns:1fr 1fr;gap:8px;margin-top:19px}.lobby-actions #quickBtn{grid-column:1/-1;min-height:54px}.lobby-actions #createBtn{grid-column:1/-1}.lobby-actions .codeinput{grid-column:1/2;text-align:center}.lobby-actions #joinBtn{grid-column:2/3}.lobby-actions #spectateBtn{grid-column:1/-1}}
 </style></head>
 <body>
 <header class="top"><div class="brand"><img src="/logo.svg" alt="" width="27" height="27" style="vertical-align:middle;margin-right:8px">CHICK<span>JACK</span><small>21 DUEL</small></div><div class="topright"><div class="chipline">BALANCE <b id="topBalance">—</b></div><button class="btn subtle" id="accountBtn">Sign in</button></div></header>
