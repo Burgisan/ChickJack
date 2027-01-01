@@ -64,15 +64,14 @@ function takeAiWaitingPlayer(excludeUid,matchMode){
  }
  return null;
 }
-function leaveAiWaitingPlayer(entry,message){
+function pauseAiWaitingPlayer(entry,message){
  if(!entry)return;
- const room=entry.room,player=entry.player;
+ const room=entry.room;
  removeAiWaitingRoom(room);
- if(room&&rooms.get(room.code)===room)rooms.delete(room.code);
- if(player?.ws){
-  player.ws.roomCode=null;
-  send(player.ws,'error',{message});
-  send(player.ws,'left',{reason:message});
+ if(room&&rooms.get(room.code)===room){
+  room.phase='paused';room.turn=null;room.nextRoundAt=null;
+  room.lastAction={text:message+' Your table is still open.',at:Date.now()};
+  broadcast(room);
  }
 }
 async function startNextHumanRound(a,b,oldRooms=[],matchMode='quickmatch'){
@@ -100,7 +99,7 @@ async function pairAiWaitingPlayers(){
    if(!second){aiNextRoundQueue.unshift(first);break;}
    const lowFunds=[first,second].filter(x=>Number(x.player.ws?.user?.bankroll||0)<150);
    if(lowFunds.length){
-    for(const entry of lowFunds)leaveAiWaitingPlayer(entry,'You need at least 150 chips to enter the next match.');
+    for(const entry of lowFunds)pauseAiWaitingPlayer(entry,'You need at least 150 chips to enter the next match.');
     const remaining=lowFunds.includes(first)?(lowFunds.includes(second)?null:second):first;
     if(remaining)aiNextRoundQueue.unshift(remaining);
     continue;
@@ -151,6 +150,10 @@ function scheduleNextRound(room){
   const started=await startMatch(room,room.players[0],room.players[1]);
   room.nextRoundStarting=false;
   if(!started){
+   if(room.players.some(p=>p.leaveAfterRound)){
+    finishRoomAfterRoundExit(room,'You left after the previous round.');
+    return;
+   }
    room.phase='paused';
    room.turn=null;
    room.nextRoundAt=null;
