@@ -12,18 +12,18 @@ function send(type,data={}){if(socket&&socket.readyState===1)socket.send(JSON.st
 function handle(m){
  if(m.type==='authenticated'){profile=m.profile;token=m.token||token;if(token)localStorage.setItem('chickjack_token',token);$('authOverlay').classList.add('hidden');paintProfile(m.ads);send('leaderboard');updateTop();return}
  if(m.type==='profile'){profile=m.profile;updateTop();return}
- if(m.type==='ads'){paintAds(m);return}
+ 
  if(m.type==='leaderboard'){paintLeaderboard(m.rows||[]);return}
  if(m.type==='room'){room=m.room;renderRoom();if(room.lastEmote&&room.lastEmote.id!==lastEmoteId){lastEmoteId=room.lastEmote.id;showEmote(room.lastEmote)}return}
  if(m.type==='left'){room=null;location.reload();return}
  if(m.type==='tables'){return}
  if(m.type==='error'){notice(m.message);$('authNotice').textContent=m.message;if($('roomNotice'))$('roomNotice').textContent=m.message;return}
- if(m.type==='reward'){profile=m.profile;paintAds(m.ads);updateTop();$('rewardNotice').textContent=m.message||'Chips added.';return}
+ 
 }
 function notice(t){$('homeNotice').textContent=t}
 function updateTop(){const b=profile?money(profile.bankroll):'—';$('balance').textContent=profile?b:'—';$('topBalance').textContent=profile?b:'—';$('balanceMeta').textContent=profile?profile.username+' · '+profile.wins+' wins':'Sign in to view your balance';$('accountBtn').textContent=profile?profile.username:'Sign in';$('rewardBtn').disabled=!profile}
 function paintProfile(ads){updateTop();if(ads)paintAds(ads)}
-function paintAds(a){$('rewardRemaining').textContent=(a.left??0)+' / '+(a.daily??0)+' views';$('rewardBtn').disabled=!profile||a.left<=0;$('rewardBtn').textContent=a.left>0?'▶ Watch & earn':'Daily limit reached'}
+
 function paintLeaderboard(rows){$('leaderRows').innerHTML=rows.length?rows.slice(0,8).map((r,i)=>'<tr><td class="rank">'+String(i+1).padStart(2,'0')+'</td><td class="leadername">'+escapeHtml(r.username)+'</td><td class="positive">'+money(r.bankroll)+'</td></tr>').join(''):'<tr><td colspan="3" style="text-align:center;color:#758196">No players yet</td></tr>'}
 function escapeHtml(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 function cardHTML(c){if(c.hidden)return '<div class="playingcard back">✦</div>';const red=c.s==='♥'||c.s==='♦';return '<div class="playingcard '+(red?'red':'')+'"><span>'+c.r+'</span><span class="suit">'+c.s+'</span><span class="bottom">'+c.r+'</span></div>'}
@@ -56,16 +56,14 @@ function renderRoom(){
  if($('emoteToggle'))$('emoteToggle').onclick=()=>{emoteOpen=!emoteOpen;const tray=$('emoteTray');tray.classList.toggle('hidden',!emoteOpen)};
  document.querySelectorAll('.emote[data-emoji]').forEach(btn=>btn.onclick=()=>{send('action',{action:'emote',emoji:btn.dataset.emoji});emoteOpen=false;$('emoteTray').classList.add('hidden')});
 }
-function showAuth(mode){authMode=mode;$('authOverlay').classList.remove('hidden');$('authTitle').textContent=mode==='login'?'Welcome back':'Create your player';$('authHint').textContent=mode==='login'?'Sign in to enter the arena.':'Choose a handle and secure password.';$('authSubmit').textContent=mode==='login'?'Sign in':'Create account';$('switchText').textContent=mode==='login'?'New here?':'Already have an account?';$('switchAuth').textContent=mode==='login'?'Create account':'Sign in';$('adultRow').style.display=mode==='register'?'block':'none';$('authNotice').textContent='';$('password').autocomplete=mode==='login'?'current-password':'new-password'}
+function showAuth(mode){authMode=mode;$('authOverlay').classList.remove('hidden');$('authTitle').textContent=mode==='login'?'Welcome back':'Create your player';$('authHint').textContent=mode==='login'?'Sign in to enter the arena.':'Choose a handle and secure password.';$('authSubmit').textContent=mode==='login'?'Sign in':'Create account';$('switchText').textContent=mode==='login'?'New here?':'Already have an account?';$('switchAuth').textContent=mode==='login'?'Create account':'Sign in';$('adultRow').style.display=mode==='register'?'block':'none';$('termsRow').style.display=mode==='register'?'block':'none';$('termsCheck').checked=false;$('authNotice').textContent='';$('password').autocomplete=mode==='login'?'current-password':'new-password'}
 $('accountBtn').onclick=()=>profile?(()=>{if(confirm('Sign out of ChickJack?')){token='';profile=null;localStorage.removeItem('chickjack_token');updateTop();}})():showAuth('login');
 $('authCancel').onclick=()=>$('authOverlay').classList.add('hidden');
 $('switchAuth').onclick=()=>showAuth(authMode==='login'?'register':'login');
-$('authForm').onsubmit=e=>{e.preventDefault();send(authMode,{username:$('username').value,password:$('password').value,adult:$('adultCheck').checked})};
+$('authForm').onsubmit=e=>{e.preventDefault();send(authMode,{username:$('username').value,password:$('password').value,adult:$('adultCheck').checked,termsAccepted:$('termsCheck').checked})};
 $('quickBtn').onclick=()=>profile?send('quickmatch'):showAuth('login');
 $('createBtn').onclick=()=>profile?send('create'):showAuth('login');
 $('joinBtn').onclick=()=>profile?send('join',{code:$('joinCode').value.trim().toUpperCase()}):showAuth('login');
-$('refreshBtn').onclick=()=>{send('profile');send('leaderboard');send('ads')};
-$('rewardBtn').onclick=()=>{$('rewardOverlay').classList.remove('hidden');send('ads')};
-$('rewardCancel').onclick=()=>$('rewardOverlay').classList.add('hidden');
-$('demoReward').onclick=()=>send('reward',{proof:'demo'});
-connect();setInterval(()=>{if(socket?.readyState===1){send('leaderboard');if(profile)send('ads')}},30000);
+$('refreshBtn').onclick=()=>{send('profile');send('leaderboard')};
+
+connect();setInterval(()=>{if(socket?.readyState===1){send('leaderboard')}},30000);
