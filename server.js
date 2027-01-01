@@ -19,12 +19,14 @@ const total=cards=>{let n=0,a=0;for(const c of cards){n+=c.r==='A'?11:['J','Q','
 const profile=u=>({id:String(u.id),username:u.username,bankroll:Number(u.bankroll),wins:Number(u.wins),losses:Number(u.losses),draws:Number(u.draws),net:Number(u.net)});
 function shuffled(){const deck=[];for(let d=0;d<6;d++)for(const s of suits)for(const r of ranks)deck.push({r,s,id:d+'-'+s+'-'+r});for(let i=deck.length-1;i>0;i--){const j=crypto.randomInt(i+1);[deck[i],deck[j]]=[deck[j],deck[i]]}return deck}
 async function init(){
- await pool.query(`CREATE TABLE IF NOT EXISTS duel_users(
- id BIGSERIAL PRIMARY KEY,username TEXT NOT NULL UNIQUE,password_hash TEXT NOT NULL,
- bankroll BIGINT NOT NULL DEFAULT 1000,wins BIGINT NOT NULL DEFAULT 0,losses BIGINT NOT NULL DEFAULT 0,draws BIGINT NOT NULL DEFAULT 0,net BIGINT NOT NULL DEFAULT 0,created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`);
- await pool.query(`CREATE UNIQUE INDEX IF NOT EXISTS duel_users_username_ci ON duel_users(lower(username))`);
- await pool.query(`CREATE TABLE IF NOT EXISTS duel_sessions(token_hash TEXT PRIMARY KEY,user_id BIGINT NOT NULL REFERENCES duel_users(id) ON DELETE CASCADE,expires_at TIMESTAMPTZ NOT NULL)`);
- await pool.query(`CREATE TABLE IF NOT EXISTS duel_ad_rewards(tid TEXT PRIMARY KEY,user_id BIGINT NOT NULL REFERENCES duel_users(id) ON DELETE CASCADE,created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`);
+ const schema=await pool.query(`SELECT
+  to_regclass('public.duel_users') AS users,
+  to_regclass('public.duel_sessions') AS sessions,
+  to_regclass('public.duel_ad_rewards') AS rewards`);
+ const installed=schema.rows[0];
+ if(!installed.users||!installed.sessions||!installed.rewards){
+  throw new Error('Database schema is missing. Apply the ChickJack schema before starting the service.');
+ }
  await pool.query('DELETE FROM duel_sessions WHERE expires_at<NOW()');
 }
 async function issueSession(id){const token=crypto.randomBytes(32).toString('hex');await pool.query("INSERT INTO duel_sessions VALUES($1,$2,NOW()+INTERVAL '30 days')",[hash(token),id]);return token}
