@@ -17,7 +17,7 @@ const hash=s=>crypto.createHmac('sha256',SESSION_SECRET).update(s).digest('hex')
 const send=(ws,type,data={})=>{if(ws?.readyState===WebSocket.OPEN)ws.send(JSON.stringify({type,...data}))};
 const safeName=s=>String(s||'').trim();
 const total=cards=>{let n=0,a=0;for(const c of cards){n+=c.r==='A'?11:['J','Q','K'].includes(c.r)?10:Number(c.r);if(c.r==='A')a++}while(n>21&&a){n-=10;a--}return n};
-const profile=u=>({id:String(u.id),username:u.username,bankroll:Number(u.bankroll),wins:Number(u.wins),losses:Number(u.losses),draws:Number(u.draws),net:Number(u.net)});
+const profile=u=>({id:String(u.id),username:u.username,bankroll:Number(u.bankroll),wins:Number(u.wins),losses:Number(u.losses),draws:Number(u.draws),net:Number(u.net),currentStreak:Number(u.current_streak||0),bestStreak:Number(u.best_streak||0),biggestPot:Number(u.biggest_pot||0),mostCardsWin:Number(u.most_cards_win||0),comebackWins:Number(u.comeback_wins||0)});
 function shuffled(){return createShuffledShoe(6)}
 async function init(){
  const schema=await pool.query(`SELECT
@@ -28,6 +28,7 @@ async function init(){
  if(!installed.users||!installed.sessions||!installed.rewards){
   throw new Error('Database schema is missing. Apply the ChickJack schema before starting the service.');
  }
+ await pool.query('ALTER TABLE duel_users ADD COLUMN IF NOT EXISTS current_streak integer NOT NULL DEFAULT 0, ADD COLUMN IF NOT EXISTS best_streak integer NOT NULL DEFAULT 0, ADD COLUMN IF NOT EXISTS biggest_pot integer NOT NULL DEFAULT 0, ADD COLUMN IF NOT EXISTS most_cards_win integer NOT NULL DEFAULT 0, ADD COLUMN IF NOT EXISTS comeback_wins integer NOT NULL DEFAULT 0');
  await pool.query('DELETE FROM duel_sessions WHERE expires_at<NOW()');
 }
 async function issueSession(id){const token=crypto.randomBytes(32).toString('hex');await pool.query("INSERT INTO duel_sessions VALUES($1,$2,NOW()+INTERVAL '30 days')",[hash(token),id]);return token}
@@ -35,9 +36,9 @@ async function getUser(token){if(typeof token!=='string'||token.length!==64)retu
 async function adsFor(uid){const q=await pool.query("SELECT COUNT(*) n FROM duel_ad_rewards WHERE user_id=$1 AND created_at>NOW()-INTERVAL '24 hours'",[uid]);return{daily:5,left:Math.max(0,5-Number(q.rows[0].n)),chips:100}}
 function sendProfile(ws){send(ws,'profile',{profile:profile(ws.user)})}
 function publicRoom(r){
- return {code:r.code,phase:r.phase,pot:r.pot||0,currentUserId:r.turn,players:r.players.map(p=>({userId:p.uid,name:p.name,online:!!p.bot||!!p.ws,isBot:!!p.bot,cards:p.cards,total:total(p.cards),held:p.held})),result:r.result||null,lastEmote:r.lastEmote||null};
+ return {code:r.code,phase:r.phase,pot:r.pot||0,currentUserId:r.turn,lastAction:r.lastAction||null,players:r.players.map(p=>({userId:p.uid,name:p.name,online:!!p.bot||!!p.ws,isBot:!!p.bot,cards:p.cards,total:total(p.cards),held:p.held})),result:r.result||null,lastEmote:r.lastEmote||null};
 }
-function broadcast(r){for(const p of r.players)send(p.ws,'room',{room:publicRoom(r)})}
+function broadcast(r){for(const p of r.players)send(p.ws,'room',{room:publicRoom(r)});for(const ws of (r.watchers||[]))send(ws,'room',{room:publicRoom(r),spectating:true})}
 function code(){return crypto.randomBytes(3).toString('hex').toUpperCase().slice(0,5)}
 function draw(r){if(!r.deck.length)r.deck=shuffled();return r.deck.pop()}
 function removeQueue(uid){for(let i=queue.length-1;i>=0;i--)if(queue[i].uid===uid){const [entry]=queue.splice(i,1);if(entry.timer)clearTimeout(entry.timer)}}
@@ -54,7 +55,7 @@ async function startMatch(r,a,b){
   }
   await db.query('COMMIT');
   for(let i=0;i<2;i++){const p=[a,b][i];if(p.bot)continue;p.ws.user=reserved[i];send(p.ws,'profile',{profile:profile(reserved[i])});p.ws.roomCode=r.code}
-  if(r.botTimer){clearTimeout(r.botTimer);r.botTimer=null;}r.actionBusy=false;r.deck=shuffled();a.cards=[draw(r)];b.cards=[draw(r)];a.held=false;b.held=false;a.contributed=150;b.contributed=150;r.pot=300;r.phase='play';
+  if(r.botTimer){clearTimeout(r.botTimer);r.botTimer=null;}r.actionBusy=false;r.deck=shuffled();a.cards=[draw(r)];b.cards=[draw(r)];a.held=false;b.held=false;a.contributed=150;b.contributed=150;a.wasBehind=false;b.wasBehind=false;r.pot=300;r.phase='play';r.lastAction={text:'Opening cards dealt',at:Date.now()};
   const at=total(a.cards),bt=total(b.cards);
   r.turn=at===21||bt===21?null:r.players[crypto.randomInt(2)].uid;
   broadcast(r);
@@ -70,7 +71,7 @@ async function startMatch(r,a,b){
 }
 async function newRoom(a,b){
  let c;do{c=code()}while(rooms.has(c));
- const r={code:c,players:[a,b],deck:[],turn:null,phase:'waiting',result:null,created:Date.now()};
+ const r={code:c,players:[a,b],watchers:[],deck:[],turn:null,phase:'waiting',result:null,created:Date.now()};
  rooms.set(c,r);
  if(!(await startMatch(r,a,b)))rooms.delete(c);
 }
@@ -117,7 +118,8 @@ async function settle(r,winner,reason){
    const won=p.uid===winner,drawn=!winner;
    const payout=drawn?(p.contributed||0):won?(r.pot||0):0;
    const netDelta=drawn?0:payout-(p.contributed||0);
-   await db.query('UPDATE duel_users SET bankroll=bankroll+$1,wins=wins+$2,losses=losses+$3,draws=draws+$4,net=net+$5 WHERE id=$6',[payout,won?1:0,(!won&&!drawn)?1:0,drawn?1:0,netDelta,p.uid]);
+   const cardsPlayed=r.players.reduce((n,x)=>n+x.cards.length,0);
+   await db.query(`UPDATE duel_users SET bankroll=bankroll+$1,wins=wins+$2,losses=losses+$3,draws=draws+$4,net=net+$5,current_streak=CASE WHEN $2=1 THEN current_streak+1 WHEN $3=1 THEN 0 ELSE current_streak END,best_streak=GREATEST(best_streak,CASE WHEN $2=1 THEN current_streak+1 ELSE current_streak END),biggest_pot=GREATEST(biggest_pot,$7),most_cards_win=GREATEST(most_cards_win,CASE WHEN $2=1 THEN $8 ELSE 0 END),comeback_wins=comeback_wins+CASE WHEN $2=1 AND $9 THEN 1 ELSE 0 END WHERE id=$6`,[payout,won?1:0,(!won&&!drawn)?1:0,drawn?1:0,netDelta,p.uid,r.pot||0,cardsPlayed,!!p.wasBehind]);
   }
   const humanIds=r.players.filter(p=>!p.bot).map(p=>p.uid);
   const q=humanIds.length?await db.query('SELECT id,username,bankroll,wins,losses,draws,net FROM duel_users WHERE id=ANY($1::bigint[])',[humanIds]):{rows:[]};
@@ -141,10 +143,11 @@ async function action(ws,msg){
  const p=r.players.find(x=>x.uid===String(ws.user.id));
  if(msg.action==='emote'){
   const allowed=['😂','😬','😎','😭','🔥','👏','🤯','🫣','💀','🧠'];
-  if(!allowed.includes(msg.emoji))throw Error('Unknown emote.');
+  const quick=['Bluff','Nervous','Confident','Nice try','Your move','Feeling lucky?','I wouldn’t.'];
+  if(!allowed.includes(msg.emoji)&&!quick.includes(msg.message))throw Error('Unknown reaction.');
   const now=Date.now();
   if(p.lastEmoteAt&&now-p.lastEmoteAt<1200)throw Error('Give it a moment before sending another emote.');
-  p.lastEmoteAt=now;r.lastEmote={userId:p.uid,emoji:msg.emoji,id:crypto.randomBytes(5).toString('hex'),at:now};broadcast(r);return;
+  p.lastEmoteAt=now;r.lastEmote={userId:p.uid,emoji:allowed.includes(msg.emoji)?msg.emoji:'💬',message:quick.includes(msg.message)?msg.message:null,id:crypto.randomBytes(5).toString('hex'),at:now};broadcast(r);return;
  }
  // A player can send multiple WebSocket frames before the first async action
  // advances the turn. Serialize gameplay actions per room to prevent extra draws.
@@ -156,13 +159,14 @@ async function action(ws,msg){
    if(p.held)throw Error('You have already held.');
    if(!p.bot){const debit=await pool.query('UPDATE duel_users SET bankroll=bankroll-100 WHERE id=$1 AND bankroll>=100 RETURNING id,username,bankroll,wins,losses,draws,net',[p.uid]);if(!debit.rows.length)throw Error('You need 100 chips to draw. Hold instead.');p.ws.user=debit.rows[0];send(p.ws,'profile',{profile:profile(debit.rows[0])});}
    p.contributed=(p.contributed||0)+100;r.pot=(r.pot||0)+100;
-   p.cards.push(draw(r));const t=total(p.cards);
+   p.cards.push(draw(r));const t=total(p.cards);r.lastAction={userId:p.uid,text:p.name+' drew a card',at:Date.now()};
+   const otherNow=r.players.find(x=>x.uid!==p.uid);if(total(otherNow.cards)>total(p.cards))otherNow.wasBehind=true;else if(total(p.cards)>total(otherNow.cards))p.wasBehind=true;
    if(t>21){await settle(r,r.players.find(x=>x.uid!==p.uid).uid,p.name+' busts at '+t+'.');return}
    if(t===21)p.held=true;
    await next(r,p.uid);
   }else if(msg.action==='hold'){
    if(p.held)throw Error('You have already held.');
-   p.held=true;await next(r,p.uid);
+   p.held=true;r.lastAction={userId:p.uid,text:p.name+' held',at:Date.now()};await next(r,p.uid);
   }else throw Error('Unknown action');
  }finally{
   r.actionBusy=false;
@@ -193,6 +197,7 @@ async function handle(ws,m){
  }
  if(m.type==='auth'){const u=await getUser(m.token);if(!u)return send(ws,'error',{message:'Session expired. Please sign in again.'});ws.user=u;send(ws,'authenticated',{profile:profile(u),ads:await adsFor(u.id)});attachRoom(ws);return}
  if(m.type==='leaderboard'){send(ws,'leaderboard',{rows:await leaderboard()});return}
+ if(m.type==='spectate'){const code=String(m.code||'').toUpperCase().replace(/[^A-Z0-9]/g,'');const r=rooms.get(code);if(!r||r.players.length!==2)return send(ws,'error',{message:'Live table not found.'});if(r.players.some(p=>p.uid===uid))return send(ws,'error',{message:'You are already playing at this table.'});r.watchers=r.watchers||[];if(!r.watchers.includes(ws))r.watchers.push(ws);ws.spectating=code;send(ws,'room',{room:publicRoom(r),spectating:true});return}
  if(!ws.user)return send(ws,'error',{message:'Sign in first.'});
  const uid=String(ws.user.id);
  if(m.type==='profile'){const q=await pool.query('SELECT * FROM duel_users WHERE id=$1',[uid]);if(q.rows[0]){ws.user=q.rows[0];sendProfile(ws)}return}
@@ -218,8 +223,8 @@ async function handle(ws,m){
   else{const entry={uid,name:ws.user.username,ws,cards:[],held:false};queue.push(entry);send(ws,'error',{message:'Searching for an opponent… AI opponent will join if nobody is available.'});entry.timer=setTimeout(async()=>{if(!queue.includes(entry))return;removeQueue(uid);if(ws.readyState!==WebSocket.OPEN||findRoom(ws))return;const bot={uid:'bot-'+crypto.randomBytes(8).toString('hex'),name:'Dealer AI',ws:null,bot:true,cards:[],held:false};await newRoom(entry,bot)},1200)}return
  }
  if(m.type==='action'){await action(ws,m);return}
- if(m.type==='leave'){await leave(ws);ws.roomCode=null;return}
+ if(m.type==='leave'){if(ws.spectating){const watched=rooms.get(ws.spectating);if(watched?.watchers)watched.watchers=watched.watchers.filter(x=>x!==ws);ws.spectating=null;send(ws,'left');return}await leave(ws);ws.roomCode=null;return}
  if(m.type==='rematch'){const r=findRoom(ws);if(!r||r.phase!=='settled')return send(ws,'error',{message:'No finished duel to rematch.'});if(r.players.length!==2||r.players.some(p=>!p.bot&&(!p.ws||p.ws.readyState!==WebSocket.OPEN)))return send(ws,'error',{message:'Both players must still be connected.'});if(r.botTimer){clearTimeout(r.botTimer);r.botTimer=null;}r.result=null;r.phase='waiting';const ok=await startMatch(r,r.players[0],r.players[1]);if(!ok)r.phase='settled';return}
 }
-wss.on('connection',ws=>{ws.on('message',raw=>{let m;try{m=JSON.parse(raw.toString())}catch{return}handle(ws,m).catch(e=>{console.error(e);send(ws,'error',{message:'Server error. Please try again.'})})});ws.on('close',()=>{if(!ws.user)return;removeQueue(String(ws.user.id));const r=findRoom(ws);if(r&&r.phase==='play'){const p=r.players.find(x=>x.uid===String(ws.user.id));if(p&&p.ws===ws)p.ws=null;}else if(r){r.players=r.players.filter(p=>p.uid!==String(ws.user.id));if(!r.players.length)rooms.delete(r.code);else broadcast(r)}})});
+wss.on('connection',ws=>{ws.on('message',raw=>{let m;try{m=JSON.parse(raw.toString())}catch{return}handle(ws,m).catch(e=>{console.error(e);send(ws,'error',{message:'Server error. Please try again.'})})});ws.on('close',()=>{if(ws.spectating){const watched=rooms.get(ws.spectating);if(watched?.watchers)watched.watchers=watched.watchers.filter(x=>x!==ws);ws.spectating=null}if(!ws.user)return;removeQueue(String(ws.user.id));const r=findRoom(ws);if(r&&r.phase==='play'){const p=r.players.find(x=>x.uid===String(ws.user.id));if(p&&p.ws===ws)p.ws=null;}else if(r){r.players=r.players.filter(p=>p.uid!==String(ws.user.id));if(!r.players.length)rooms.delete(r.code);else broadcast(r)}})});
 init().then(()=>server.listen(PORT,()=>console.log('ChickJack Duel listening on '+PORT))).catch(e=>{console.error('Database initialization failed',e);process.exit(1)});
