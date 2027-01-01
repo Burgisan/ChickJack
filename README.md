@@ -1,4 +1,4 @@
-# ChickJack
+# JickJack
 
 A clean, competitive two-player 21 duel. Draw or hold, read your opponent, and don't go over.
 
