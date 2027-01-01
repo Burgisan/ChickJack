@@ -36,7 +36,7 @@ function showEmote(e){
 }
 function emoteMarkup(){return '<div class="emote-launch"><button class="emote-toggle" id="emoteToggle">☺ REACT</button></div><div class="emote-tray '+(emoteOpen?'':'hidden')+'" id="emoteTray">'+EMOTES.map(e=>'<button class="emote" data-emoji="'+e+'" aria-label="Send '+e+'">'+e+'</button>').join('')+QUICK.map(t=>'<button class="quick-reaction" data-message="'+t+'">'+t+'</button>').join('')+'</div>'}
 function renderRoom(){
- const r=room,me=r.players.find(p=>p.userId===profile?.id),opp=r.players.find(p=>p.userId!==profile?.id);
+ const r=room;let me=r.players.find(p=>p.userId===profile?.id);let opp=r.players.find(p=>p.userId!==profile?.id);if(spectating&&!me){me=r.players[0];opp=r.players[1]}
  $('tableStatus').innerHTML='<span class="dot"></span>'+escapeHtml(r.phase.toUpperCase());
  if(!me&& !spectating)return;
  const player=(p,right)=>'<div class="player '+(right?'right':'')+'"><div class="playername">'+escapeHtml(p.name)+(p.userId===profile?.id?' · YOU':'')+'</div><div class="playerstatus">'+(p.isBot?'AI · BASIC STRATEGY':(p.online?'CONNECTED':'RECONNECTING'))+(p.userId===r.currentUserId?' · YOUR MOVE':'')+'</div><div class="scoreline"><span class="score '+(p.total>21?'over':'')+'">'+p.total+'</span><span class="target">/ 21</span></div><div class="cardrow">'+p.cards.map(cardHTML).join('')+'</div></div>';
