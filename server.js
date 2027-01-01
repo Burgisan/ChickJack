@@ -217,7 +217,7 @@ async function handle(ws,m){
    const db=await pool.connect();
    try{
     await db.query('BEGIN');
-    const count=await db.query("SELECT COUNT(*)::int AS n FROM duel_ad_rewards WHERE user_id=$1 AND created_at>NOW()-INTERVAL '24 hours' FOR UPDATE",[uid]);
+    const count=await db.query("SELECT COUNT(*)::int AS n FROM duel_ad_rewards WHERE user_id=$1 AND created_at>NOW()-INTERVAL '24 hours'",[uid]);
     if(Number(count.rows[0].n)>=5){await db.query('ROLLBACK');send(ws,'error',{message:'You have used all five daily rewards.'});return;}
     const tid='demo-'+crypto.randomBytes(18).toString('hex');
     const updated=await db.query('UPDATE duel_users SET bankroll=bankroll+300 WHERE id=$1 RETURNING *',[uid]);
