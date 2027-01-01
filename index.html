@@ -61,11 +61,11 @@ h1{font-size:clamp(34px,5vw,56px);line-height:1.04;letter-spacing:-.055em;margin
 .quick-reaction:hover{background:#223247;border-color:#52647c;color:#fff;transform:translateY(-1px)}
 @media(max-width:560px){
  .controls{display:grid;grid-template-columns:1fr 1fr;gap:9px}
- .controls .table-primary{min-width:0;grid-column:1/-1}
+  .controls .table-primary{min-width:0;grid-column:auto}
  .controls .table-secondary{min-width:0}
  .controls .table-utility{min-width:0;grid-column:1/-1}
  .controls .table-exit{justify-self:stretch;grid-column:1/-1;width:100%;min-height:46px}
- .controls .table-wait{min-width:0;grid-column:1/-1;width:100%}
+  .controls .table-wait{min-width:0;grid-column:1/-1;width:100%}
 }
 /* Lobby matchmaking: one obvious route in, quieter friend-room options below. */
 .match-finder{width:min(440px,100%);margin:26px auto 0}
