@@ -232,31 +232,35 @@ async function handle(ws,m){
  if(m.type==='ads'){send(ws,'ads',await adsFor(uid));return}
  if(m.type==='reward'){
   if(pendingDemoRewards.has(uid))return send(ws,'error',{message:'Your reward is already processing.'});
-  const current=await adsFor(uid);
-  if(current.left<=0)return send(ws,'error',{message:'You have used all five daily rewards.'});
-  const reward={ws,timer:null};
-  pendingDemoRewards.set(uid,reward);
-  send(ws,'demo_ad_started',{duration:5,chips:300});
-  reward.timer=setTimeout(async()=>{
-   if(pendingDemoRewards.get(uid)!==reward)return;
-   pendingDemoRewards.delete(uid);
-   const db=await pool.connect();
-   try{
-    await db.query('BEGIN');
-    const count=await db.query("SELECT COUNT(*)::int AS n FROM duel_ad_rewards WHERE user_id=$1 AND created_at>NOW()-INTERVAL '24 hours'",[uid]);
-    if(Number(count.rows[0].n)>=5){await db.query('ROLLBACK');send(ws,'error',{message:'You have used all five daily rewards.'});return;}
-    const tid='demo-'+crypto.randomBytes(18).toString('hex');
-    const updated=await db.query('UPDATE duel_users SET bankroll=bankroll+300 WHERE id=$1 RETURNING *',[uid]);
-    if(!updated.rows.length)throw Error('Player account not found.');
-    await db.query('INSERT INTO duel_ad_rewards(tid,user_id) VALUES($1,$2)',[tid,uid]);
-    await db.query('COMMIT');
-    ws.user=updated.rows[0];
-    send(ws,'profile',{profile:profile(updated.rows[0])});
-    send(ws,'demo_ad_complete',{chips:300});
-    send(ws,'ads',await adsFor(uid));
-   }catch(e){try{await db.query('ROLLBACK')}catch{};console.error('Demo reward failed',e);send(ws,'error',{message:'Could not credit the demo reward. Please try again.'})}
-   finally{db.release()}
-  },5000);
+  try{
+   const current=await adsFor(uid);
+   if(current.left<=0)return send(ws,'error',{message:'You have used all five daily rewards.'});
+   const reward={ws,timer:null};pendingDemoRewards.set(uid,reward);
+   send(ws,'demo_ad_started',{duration:5,chips:300});
+   reward.timer=setTimeout(async()=>{
+    if(pendingDemoRewards.get(uid)!==reward)return;
+    let db;
+    try{
+     db=await pool.connect();
+     await db.query('BEGIN');
+     const count=await db.query("SELECT COUNT(*)::int AS n FROM duel_ad_rewards WHERE user_id=$1 AND created_at>NOW()-INTERVAL '24 hours'",[uid]);
+     if(Number(count.rows[0].n)>=5){await db.query('ROLLBACK');send(ws,'error',{message:'You have used all five daily rewards.'});return;}
+     const updated=await db.query('UPDATE duel_users SET bankroll=bankroll+300 WHERE id=$1 RETURNING *',[uid]);
+     if(!updated.rows.length)throw Error('Player account not found.');
+     const tid='demo-'+crypto.randomBytes(18).toString('hex');
+     await db.query('INSERT INTO duel_ad_rewards(tid,user_id) VALUES($1,$2)',[tid,uid]);
+     await db.query('COMMIT');
+     if(ws.readyState===WebSocket.OPEN){ws.user=updated.rows[0];send(ws,'profile',{profile:profile(updated.rows[0])});send(ws,'demo_ad_complete',{chips:300});send(ws,'ads',await adsFor(uid));}
+    }catch(e){
+     if(db){try{await db.query('ROLLBACK')}catch{}}
+     console.error('Demo reward failed',e);
+     send(ws,'error',{message:'The demo reward could not be credited. Please try again.'});
+    }finally{
+     if(db)db.release();
+     if(pendingDemoRewards.get(uid)===reward)pendingDemoRewards.delete(uid);
+    }
+   },5000);
+  }catch(e){pendingDemoRewards.delete(uid);console.error('Could not start demo reward',e);send(ws,'error',{message:'The demo reward could not start. Please try again.'});}
   return;
  }
  if(m.type==='create'){
