@@ -432,7 +432,7 @@ async function handle(ws,m){
  }
  if(m.type==='auth'){const u=await getUser(m.token);if(!u)return send(ws,'error',{message:'Session expired. Please sign in again.'});ws.user=u;send(ws,'authenticated',{profile:profile(u),ads:await adsFor(u.id)});attachRoom(ws);return}
  if(m.type==='leaderboard'){send(ws,'leaderboard',{rows:await leaderboard()});return}
- if(m.type==='history'){send(ws,'history',{rows:await historyFor(uid)});return}
+ if(m.type==='history'){if(!ws.user)return send(ws,'error',{message:'Sign in first.'});send(ws,'history',{rows:await historyFor(String(ws.user.id))});return}
  if(m.type==='spectate'){if(!ws.user)return send(ws,'error',{message:'Sign in first.'});const uid=String(ws.user.id);cancelPendingDemoReward(uid,'Reward cancelled because you started spectating. Rewards are only available outside games.');const code=String(m.code||'').toUpperCase().replace(/[^A-Z0-9]/g,'');const r=rooms.get(code);if(!r||r.players.length!==2)return send(ws,'error',{message:'Live table not found.'});if(r.players.some(p=>p.uid===uid))return send(ws,'error',{message:'You are already playing at this table.'});r.watchers=r.watchers||[];if(!r.watchers.includes(ws))r.watchers.push(ws);ws.spectating=code;send(ws,'room',{room:publicRoom(r),spectating:true});return}
  if(!ws.user)return send(ws,'error',{message:'Sign in first.'});
  const uid=String(ws.user.id);
