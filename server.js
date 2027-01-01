@@ -178,19 +178,39 @@ async function action(ws,msg){
   }else throw Error('Unknown action');
  }finally{
   r.actionBusy=false;
+  if(r.pendingLeaveWs){
+   const pending=r.pendingLeaveWs;
+   r.pendingLeaveWs=null;
+   await leave(pending);
+  }
  }
 }
 async function leave(ws){
  const r=findRoom(ws);
  if(!r){ws.roomCode=null;send(ws,'left');return;}
- const p=r.players.find(x=>x.uid===String(ws.user.id));
- if(r.phase==='play')await settle(r,r.players.find(x=>x.uid!==p.uid).uid,p.name+' left the duel.');
- if(r.botTimer){clearTimeout(r.botTimer);r.botTimer=null;}
- rooms.delete(r.code);
- for(const player of r.players){
-  if(player.ws){player.ws.roomCode=null;send(player.ws,'left',{reason:player.uid===p.uid?'You left the table.':p.name+' left the table.'});}
+ // If a draw/hold is currently being committed, defer the leave until that
+ // action finishes so settlement and table cleanup cannot race each other.
+ if(r.actionBusy){
+  r.pendingLeaveWs=ws;
+  send(ws,'leaving',{message:'Leaving table…'});
+  return;
  }
- ws.roomCode=null;
+ if(r.leaving)return;
+ r.leaving=true;
+ const p=r.players.find(x=>x.uid===String(ws.user.id));
+ if(!p){ws.roomCode=null;send(ws,'left');return;}
+ try{
+  if(r.phase==='play')await settle(r,r.players.find(x=>x.uid!==p.uid).uid,p.name+' left the duel.');
+  if(r.botTimer){clearTimeout(r.botTimer);r.botTimer=null;}
+  rooms.delete(r.code);
+  for(const player of r.players){
+   if(player.ws){player.ws.roomCode=null;send(player.ws,'left',{reason:player.uid===p.uid?'You left the table.':p.name+' left the table.'});}
+  }
+  ws.roomCode=null;
+ }catch(e){
+  r.leaving=false;
+  throw e;
+ }
 }
 async function handle(ws,m){
  if(!m||typeof m.type!=='string')return;
