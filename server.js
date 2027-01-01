@@ -1195,6 +1195,7 @@ init().then(()=>server.listen(PORT,()=>console.log('ChickJack Duel listening on 
   const q=await pool.query('UPDATE duel_users SET '+updates.join(',')+' WHERE id=$1 RETURNING id,username,bankroll,wins,losses,draws,net,current_streak,best_streak,biggest_pot,most_cards_win,comeback_wins,is_suspended,suspension_reason,suspended_until,created_at',values);
   if(!q.rows.length)return res.status(404).json({error:'User not found.'});
   await pool.query('INSERT INTO duel_admin_audit(admin_action,target_user_id,details) VALUES($1,$2,$3::jsonb)',['update_user',id,JSON.stringify(changed)]);
+  if(changed.is_suspended===true){for(const client of wss.clients){if(client.user&&String(client.user.id)===String(id)){send(client,'error',{message:'This account has been suspended.'});client.close(4003,'Account suspended')}}}
   res.json({user:{...q.rows[0],id:String(q.rows[0].id)}});
  }catch(e){console.error('Admin update failed',e);res.status(500).json({error:'Could not update user.'})}
 });
