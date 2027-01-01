@@ -153,8 +153,14 @@ async function action(ws,msg){
   const quick=['Bluff','Nervous','Confident','Nice try','Your move','Feeling lucky?','I wouldn’t.'];
   if(!allowed.includes(msg.emoji)&&!quick.includes(msg.message))return;
   const now=Date.now();
-  if(p.lastEmoteAt&&now-p.lastEmoteAt<3000)return;
-  p.lastEmoteAt=now;r.lastEmote={userId:p.uid,emoji:allowed.includes(msg.emoji)?msg.emoji:'💬',message:quick.includes(msg.message)?msg.message:null,id:typeof msg.clientId==='string'&&/^[a-z0-9]{8,40}$/i.test(msg.clientId)?msg.clientId:crypto.randomBytes(5).toString('hex'),at:now};for(const player of r.players)send(player.ws,'emote',{emote:r.lastEmote});for(const watcher of (r.watchers||[]))send(watcher,'emote',{emote:r.lastEmote});return;
+  // Allow a burst of four reactions, then apply the existing three-second cooldown.
+  if(p.emoteCooldownUntil&&now<p.emoteCooldownUntil)return;
+  p.emoteBurstCount=(p.emoteBurstCount||0)+1;
+  if(p.emoteBurstCount>=4){
+   p.emoteBurstCount=0;
+   p.emoteCooldownUntil=now+3000;
+  }
+  r.lastEmote={userId:p.uid,emoji:allowed.includes(msg.emoji)?msg.emoji:'💬',message:quick.includes(msg.message)?msg.message:null,id:typeof msg.clientId==='string'&&/^[a-z0-9]{8,40}$/i.test(msg.clientId)?msg.clientId:crypto.randomBytes(5).toString('hex'),at:now};for(const player of r.players)send(player.ws,'emote',{emote:r.lastEmote});for(const watcher of (r.watchers||[]))send(watcher,'emote',{emote:r.lastEmote});return;
  }
  if(!r||r.phase!=='play')throw Error('No active duel.');
  const p=r.players.find(x=>x.uid===String(ws.user.id));
