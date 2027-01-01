@@ -605,8 +605,10 @@ async function action(ws,msg){
   }
   r.lastEmote={userId:p.uid,emoji:allowed.includes(msg.emoji)?msg.emoji:'💬',message:quick.includes(msg.message)?msg.message:null,id:typeof msg.clientId==='string'&&/^[a-z0-9]{8,40}$/i.test(msg.clientId)?msg.clientId:crypto.randomBytes(5).toString('hex'),at:now};for(const player of r.players)send(player.ws,'emote',{emote:r.lastEmote});for(const watcher of (r.watchers||[]))send(watcher,'emote',{emote:r.lastEmote});return;
  }
- if(!r||r.phase!=='play')throw Error('No active duel.');
+ if(!r){ws.roomCode=null;send(ws,'left');return;}
+ if(r.phase!=='play'){broadcast(r);return;}
  const p=r.players.find(x=>x.uid===String(ws.user.id));
+ if(!p){send(ws,'left');return;}
  // A player can send multiple WebSocket frames before the first async action
  // advances the turn. Serialize gameplay actions per room to prevent extra draws.
  if(r.actionBusy)throw Error('Your previous move is still being processed.');
