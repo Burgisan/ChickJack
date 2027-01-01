@@ -15,7 +15,8 @@ function handle(m){
  if(m.type==='ads'){const el=$('adRewardMeta');if(el)el.textContent=m.left+' of '+m.daily+' daily rewards available · 300 chips';return}
  
  if(m.type==='leaderboard'){paintLeaderboard(m.rows||[]);return}
- if(m.type==='room'){room=m.room;spectating=!!m.spectating;renderRoom();if(room.lastEmote&&room.lastEmote.id!==lastEmoteId){lastEmoteId=room.lastEmote.id;showEmote(room.lastEmote)}return}
+ if(m.type==='room'){room=m.room;spectating=!!m.spectating;renderRoom();return}
+ if(m.type==='emote'){if(m.emote&&m.emote.id!==lastEmoteId){lastEmoteId=m.emote.id;showEmote(m.emote)}return}
  if(m.type==='left'){room=null;location.reload();return}
  if(m.type==='tables'){return}
  if(m.type==='error'){notice(m.message);$('authNotice').textContent=m.message;if($('roomNotice'))$('roomNotice').textContent=m.message;return}
