@@ -32,10 +32,6 @@ async function init(){
  if(!installed.users||!installed.sessions||!installed.rewards){
   throw new Error('Database schema is missing. Apply the ChickJack schema before starting the service.');
  }
- await pool.query('ALTER TABLE duel_users ADD COLUMN IF NOT EXISTS is_suspended BOOLEAN NOT NULL DEFAULT FALSE');
- await pool.query("ALTER TABLE duel_users ADD COLUMN IF NOT EXISTS suspension_reason TEXT NOT NULL DEFAULT ''");
- await pool.query('ALTER TABLE duel_users ADD COLUMN IF NOT EXISTS suspended_until TIMESTAMPTZ');
- await pool.query("CREATE TABLE IF NOT EXISTS duel_admin_audit (id BIGSERIAL PRIMARY KEY,admin_action TEXT NOT NULL,target_user_id BIGINT,details JSONB NOT NULL DEFAULT '{}'::jsonb,created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())");
  await pool.query('DELETE FROM duel_sessions WHERE expires_at<NOW()');
 }
 async function issueSession(id){const token=crypto.randomBytes(32).toString('hex');await pool.query("INSERT INTO duel_sessions VALUES($1,$2,NOW()+INTERVAL '30 days')",[hash(token),id]);return token}
