@@ -16,7 +16,7 @@ function handle(m){
  if(m.type==='leaderboard'){paintLeaderboard(m.rows||[]);return}
  if(m.type==='room'){room=m.room;renderRoom();return}
  if(m.type==='tables'){return}
- if(m.type==='error'){notice(m.message);$('authNotice').textContent=m.message;return}
+ if(m.type==='error'){notice(m.message);$('authNotice').textContent=m.message;if($('roomNotice'))$('roomNotice').textContent=m.message;return}
  if(m.type==='reward'){profile=m.profile;paintAds(m.ads);updateTop();$('rewardNotice').textContent=m.message||'Chips added.';return}
 }
 function notice(t){$('homeNotice').textContent=t}
