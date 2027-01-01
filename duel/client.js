@@ -1,6 +1,6 @@
 'use strict';
 const $=id=>document.getElementById(id);
-let socket,token=localStorage.getItem('chickjack_token')||'',profile=null,authMode='login',room=null,leaderTimer=null;
+let socket,token=localStorage.getItem('chickjack_token')||'',profile=null,authMode='login',room=null,leaderTimer=null,lastEmoteId=null,emoteOpen=false;
 const money=n=>Math.floor(Number(n)||0).toLocaleString('en-US');
 function connect(){
  const scheme=location.protocol==='https:'?'wss:':'ws:';socket=new WebSocket(scheme+'//'+location.host+'/duel/ws');
@@ -14,7 +14,7 @@ function handle(m){
  if(m.type==='profile'){profile=m.profile;updateTop();return}
  if(m.type==='ads'){paintAds(m);return}
  if(m.type==='leaderboard'){paintLeaderboard(m.rows||[]);return}
- if(m.type==='room'){room=m.room;renderRoom();return}
+ if(m.type==='room'){room=m.room;renderRoom();if(room.lastEmote&&room.lastEmote.id!==lastEmoteId){lastEmoteId=room.lastEmote.id;showEmote(room.lastEmote)}return}
  if(m.type==='tables'){return}
  if(m.type==='error'){notice(m.message);$('authNotice').textContent=m.message;if($('roomNotice'))$('roomNotice').textContent=m.message;return}
  if(m.type==='reward'){profile=m.profile;paintAds(m.ads);updateTop();$('rewardNotice').textContent=m.message||'Chips added.';return}
@@ -26,6 +26,14 @@ function paintAds(a){$('rewardRemaining').textContent=(a.left??0)+' / '+(a.daily
 function paintLeaderboard(rows){$('leaderRows').innerHTML=rows.length?rows.slice(0,8).map((r,i)=>'<tr><td class="rank">'+String(i+1).padStart(2,'0')+'</td><td class="leadername">'+escapeHtml(r.username)+'</td><td class="positive">'+money(r.bankroll)+'</td></tr>').join(''):'<tr><td colspan="3" style="text-align:center;color:#758196">No players yet</td></tr>'}
 function escapeHtml(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 function cardHTML(c){if(c.hidden)return '<div class="playingcard back">✦</div>';const red=c.s==='♥'||c.s==='♦';return '<div class="playingcard '+(red?'red':'')+'"><span>'+c.r+'</span><span class="suit">'+c.s+'</span><span class="bottom">'+c.r+'</span></div>'}
+const EMOTES=['😂','😬','😎','😭','🔥','👏','🤯','🫣','💀','🧠'];
+function showEmote(e){
+ const stage=$('emoteStage');if(!stage)return;
+ const node=document.createElement('div');node.className='emote-float '+(e.userId===profile?.id?'mine':'theirs');
+ node.innerHTML='<span>'+e.emoji+'</span><span class="caption">'+(e.userId===profile?.id?'YOU':'OPPONENT')+'</span>';
+ stage.replaceChildren(node);setTimeout(()=>{if(node.isConnected)node.remove()},1800);
+}
+function emoteMarkup(){return '<div class="emote-launch"><button class="emote-toggle" id="emoteToggle">☺ REACT</button></div><div class="emote-tray '+(emoteOpen?'':'hidden')+'" id="emoteTray">'+EMOTES.map(e=>'<button class="emote" data-emoji="'+e+'" aria-label="Send '+e+'">'+e+'</button>').join('')+'</div>'}
 function renderRoom(){
  const r=room,me=r.players.find(p=>p.userId===profile?.id),opp=r.players.find(p=>p.userId!==profile?.id);
  $('tableStatus').innerHTML='<span class="dot"></span>'+escapeHtml(r.phase.toUpperCase());
@@ -44,6 +52,8 @@ function renderRoom(){
  if($('copyCode'))$('copyCode').onclick=async()=>{try{await navigator.clipboard.writeText(r.code);notice('Invite code copied.')}catch{notice('Room code: '+r.code)}};
  if($('leaveBtn'))$('leaveBtn').onclick=()=>send('leave');
  if($('rematchBtn'))$('rematchBtn').onclick=()=>send('rematch');
+ if($('emoteToggle'))$('emoteToggle').onclick=()=>{emoteOpen=!emoteOpen;const tray=$('emoteTray');tray.classList.toggle('hidden',!emoteOpen)};
+ document.querySelectorAll('.emote[data-emoji]').forEach(btn=>btn.onclick=()=>{send('action',{action:'emote',emoji:btn.dataset.emoji});emoteOpen=false;$('emoteTray').classList.add('hidden')});
 }
 function showAuth(mode){authMode=mode;$('authOverlay').classList.remove('hidden');$('authTitle').textContent=mode==='login'?'Welcome back':'Create your player';$('authHint').textContent=mode==='login'?'Sign in to enter the arena.':'Choose a handle and secure password.';$('authSubmit').textContent=mode==='login'?'Sign in':'Create account';$('switchText').textContent=mode==='login'?'New here?':'Already have an account?';$('switchAuth').textContent=mode==='login'?'Create account':'Sign in';$('adultRow').style.display=mode==='register'?'block':'none';$('authNotice').textContent='';$('password').autocomplete=mode==='login'?'current-password':'new-password'}
 $('accountBtn').onclick=()=>profile?(()=>{if(confirm('Sign out of ChickJack?')){token='';profile=null;localStorage.removeItem('chickjack_token');updateTop();}})():showAuth('login');
