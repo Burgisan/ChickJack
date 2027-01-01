@@ -1,6 +1,6 @@
 'use strict';
 const $=id=>document.getElementById(id);
-let socket,token=localStorage.getItem('chickjack_token')||'',profile=null,authMode='login',room=null,leaderTimer=null,lastEmoteId=null,emoteOpen=false,spectating=false;
+let socket,token=localStorage.getItem('chickjack_token')||'',profile=null,authMode='login',room=null,leaderTimer=null,lastEmoteId=null,emoteOpen=false,spectating=false,lastPot=null;
 const money=n=>Math.floor(Number(n)||0).toLocaleString('en-US');
 function connect(){
  const scheme=location.protocol==='https:'?'wss:':'ws:';socket=new WebSocket(scheme+'//'+location.host+'/duel/ws');
@@ -49,6 +49,7 @@ function renderRoom(){
  else if(r.phase==='settled'){title=r.result?.winnerId===profile.id?'You win the duel':r.result?.winnerId?'You lost this duel':'It’s a draw';sub=(r.result?.reason||'Match settled')+' · '+((r.result?.deltaByUid?.[profile.id]||0)>0?'+':'')+money(r.result?.deltaByUid?.[profile.id]||0)+' chips';controls='<button class="btn primary" id="rematchBtn">Play again</button><button class="btn subtle" id="leaveBtn">Leave table</button>'}
  else {title='Match lobby';sub='Waiting for the duel to begin.';controls=''}
  $('arena').innerHTML=body+'<div class="potline" data-pot="'+(r.pot||0)+'">POT · '+money(r.pot||0)+' CHIPS</div><div class="centerstatus"><div class="turntitle">'+title+'</div><div class="turnsub">'+sub+'</div>'+(r.lastAction?'<div class="last-action">LAST ACTION · '+escapeHtml(r.lastAction.text)+'</div>':'')+'</div><div class="controls">'+controls+'</div>'+(spectating?'':'<div class="notice" id="roomNotice"></div>')+(spectating?'':emoteMarkup());
+ const potEl=document.querySelector('.potline');if(potEl&&lastPot!==null&&(r.pot||0)>lastPot){potEl.classList.add('bump');setTimeout(()=>potEl.classList.remove('bump'),420)}lastPot=r.pot||0;
  if($('drawBtn'))$('drawBtn').onclick=()=>send('action',{action:'draw'});
  if($('holdBtn'))$('holdBtn').onclick=()=>send('action',{action:'hold'});
  if($('copyCode'))$('copyCode').onclick=async()=>{try{await navigator.clipboard.writeText(r.code);notice('Invite code copied.')}catch{notice('Room code: '+r.code)}};
