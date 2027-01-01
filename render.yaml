@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: chickjack
+    name: jickjack
     runtime: node
     plan: free
     buildCommand: npm install
