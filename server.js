@@ -8,6 +8,7 @@ app.get('/health',(_q,s)=>s.json({ok:true,service:'chickjack-duel'}));
 app.get('/',(_q,s)=>s.sendFile(path.join(__dirname,'index.html')));
 app.get('/duel',(q,s)=>s.sendFile(path.join(__dirname,'index.html')));
 app.get('/admin',(q,s)=>s.sendFile(path.join(__dirname,'admin.html')));
+app.get('/admin',(q,s)=>s.sendFile(path.join(__dirname,'admin.html')));
 app.get('/legal',(q,s)=>s.sendFile(path.join(__dirname,'legal.html')));
 app.get('/duel/client.js',(q,s)=>s.sendFile(path.join(__dirname,'client.js')));
 app.get('/logo.svg',(q,s)=>s.type('image/svg+xml').sendFile(path.join(__dirname,'logo.svg')));
@@ -36,7 +37,7 @@ app.post('/admin/api/login',(req,res)=>{
 });
 app.get('/admin/api/overview',adminAuth,async(_req,res)=>{
  try{
-  const q=await pool.query(`SELECT COUNT(*)::int AS users,COALESCE(SUM(bankroll),0)::bigint AS chips,COUNT(*) FILTER(WHERE is_suspended)::int AS suspended,COUNT(*) FILTER(WHERE created_at>NOW()-INTERVAL '24 hours')::int AS new_today FROM duel_users`);
+  const q=await pool.query("SELECT COUNT(*)::int AS users,COALESCE(SUM(bankroll),0)::bigint AS chips,COUNT(*) FILTER(WHERE is_suspended)::int AS suspended,COUNT(*) FILTER(WHERE created_at>NOW()-INTERVAL '24 hours')::int AS new_today FROM duel_users");
   const a=await pool.query("SELECT COUNT(*)::int AS claims FROM duel_ad_rewards WHERE created_at>NOW()-INTERVAL '24 hours'");
   res.json({...q.rows[0],claims:Number(a.rows[0].claims)});
  }catch(e){console.error('Admin overview failed',e);res.status(500).json({error:'Could not load overview.'})}
@@ -44,13 +45,13 @@ app.get('/admin/api/overview',adminAuth,async(_req,res)=>{
 app.get('/admin/api/users',adminAuth,async(req,res)=>{
  try{
   const q=String(req.query.q||'').trim().slice(0,80),limit=Math.min(100,Math.max(1,Number(req.query.limit)||50));
-  const result=await pool.query(`SELECT u.id,u.username,u.bankroll,u.wins,u.losses,u.draws,u.net,u.current_streak,u.best_streak,u.biggest_pot,u.most_cards_win,u.comeback_wins,u.is_suspended,u.suspension_reason,u.suspended_until,u.created_at,(SELECT COUNT(*) FROM duel_ad_rewards a WHERE a.user_id=u.id AND a.created_at>NOW()-INTERVAL '24 hours')::int AS rewards_used FROM duel_users u WHERE ($1='' OR u.username ILIKE '%'||$1||'%' OR u.id::text=$1) ORDER BY u.created_at DESC LIMIT $2`,[q,limit]);
+  const result=await pool.query("SELECT u.id,u.username,u.bankroll,u.wins,u.losses,u.draws,u.net,u.current_streak,u.best_streak,u.biggest_pot,u.most_cards_win,u.comeback_wins,u.is_suspended,u.suspension_reason,u.suspended_until,u.created_at,(SELECT COUNT(*) FROM duel_ad_rewards a WHERE a.user_id=u.id AND a.created_at>NOW()-INTERVAL '24 hours')::int AS rewards_used FROM duel_users u WHERE ($1='' OR u.username ILIKE '%'||$1||'%' OR u.id::text=$1) ORDER BY u.created_at DESC LIMIT $2",[q,limit]);
   res.json({users:result.rows.map(u=>({...u,id:String(u.id),bankroll:Number(u.bankroll),wins:Number(u.wins),losses:Number(u.losses),draws:Number(u.draws),net:Number(u.net),current_streak:Number(u.current_streak||0),best_streak:Number(u.best_streak||0),biggest_pot:Number(u.biggest_pot||0),most_cards_win:Number(u.most_cards_win||0),comeback_wins:Number(u.comeback_wins||0),rewards_used:Number(u.rewards_used||0)}))});
  }catch(e){console.error('Admin users failed',e);res.status(500).json({error:'Could not load users.'})}
 });
 app.get('/admin/api/users/:id',adminAuth,async(req,res)=>{
  try{
-  const q=await pool.query(`SELECT id,username,bankroll,wins,losses,draws,net,current_streak,best_streak,biggest_pot,most_cards_win,comeback_wins,is_suspended,suspension_reason,suspended_until,created_at FROM duel_users WHERE id=$1`,[req.params.id]);
+  const q=await pool.query("SELECT id,username,bankroll,wins,losses,draws,net,current_streak,best_streak,biggest_pot,most_cards_win,comeback_wins,is_suspended,suspension_reason,suspended_until,created_at FROM duel_users WHERE id=$1",[req.params.id]);
   if(!q.rows.length)return res.status(404).json({error:'User not found.'});
   const a=await pool.query("SELECT COUNT(*)::int AS used FROM duel_ad_rewards WHERE user_id=$1 AND created_at>NOW()-INTERVAL '24 hours'",[req.params.id]);
   res.json({user:{...q.rows[0],id:String(q.rows[0].id),rewards_used:Number(a.rows[0].used)}});
@@ -60,9 +61,11 @@ app.patch('/admin/api/users/:id',adminAuth,async(req,res)=>{
  const id=req.params.id,body=req.body||{},allowed=['bankroll','wins','losses','draws','net','current_streak','best_streak','biggest_pot','most_cards_win','comeback_wins'];
  const updates=[],values=[id],changed={};
  for(const key of allowed)if(Object.prototype.hasOwnProperty.call(body,key)){
-  const n=Number(body[key]);if(!Number.isSafeInteger(n)||n<0&&key!=='net'||Math.abs(n)>9000000000000)return res.status(400).json({error:'Invalid value for '+key+'.'});
+  const n=Number(body[key]);
+  if(!Number.isSafeInteger(n)||(n<0&&key!=='net')||Math.abs(n)>9000000000000)return res.status(400).json({error:'Invalid value for '+key+'.'});
   values.push(n);updates.push(key+'=,wss=new WebSocket.Server({server,path:'/duel/ws',maxPayload:8192});
 const rooms=new Map(),queue=[],pendingDemoRewards=new Map();
+const adminSessions=new Map(),adminLoginAttempts=new Map();
 const adminSessions=new Map(),adminLoginAttempts=new Map();
 const {createShuffledShoe}=require('./shoe');
 const hash=s=>crypto.createHmac('sha256',SESSION_SECRET).update(s).digest('hex');
@@ -72,10 +75,6 @@ const total=cards=>{let n=0,a=0;for(const c of cards){n+=c.r==='A'?11:['J','Q','
 const profile=u=>({id:String(u.id),username:u.username,bankroll:Number(u.bankroll),wins:Number(u.wins),losses:Number(u.losses),draws:Number(u.draws),net:Number(u.net),currentStreak:Number(u.current_streak||0),bestStreak:Number(u.best_streak||0),biggestPot:Number(u.biggest_pot||0),mostCardsWin:Number(u.most_cards_win||0),comebackWins:Number(u.comeback_wins||0),isSuspended:!!u.is_suspended});
 function shuffled(){return createShuffledShoe(6)}
 async function init(){
- await pool.query("ALTER TABLE duel_users ADD COLUMN IF NOT EXISTS is_suspended BOOLEAN NOT NULL DEFAULT FALSE");
- await pool.query("ALTER TABLE duel_users ADD COLUMN IF NOT EXISTS suspension_reason TEXT NOT NULL DEFAULT ''");
- await pool.query("ALTER TABLE duel_users ADD COLUMN IF NOT EXISTS suspended_until TIMESTAMPTZ");
- await pool.query(`CREATE TABLE IF NOT EXISTS duel_admin_audit (id BIGSERIAL PRIMARY KEY, admin_action TEXT NOT NULL, target_user_id BIGINT, details JSONB NOT NULL DEFAULT '{}'::jsonb, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`);
  const schema=await pool.query(`SELECT
   to_regclass('public.duel_users') AS users,
   to_regclass('public.duel_sessions') AS sessions,
@@ -84,6 +83,10 @@ async function init(){
  if(!installed.users||!installed.sessions||!installed.rewards){
   throw new Error('Database schema is missing. Apply the ChickJack schema before starting the service.');
  }
+ await pool.query('ALTER TABLE duel_users ADD COLUMN IF NOT EXISTS is_suspended BOOLEAN NOT NULL DEFAULT FALSE');
+ await pool.query("ALTER TABLE duel_users ADD COLUMN IF NOT EXISTS suspension_reason TEXT NOT NULL DEFAULT ''");
+ await pool.query('ALTER TABLE duel_users ADD COLUMN IF NOT EXISTS suspended_until TIMESTAMPTZ');
+ await pool.query("CREATE TABLE IF NOT EXISTS duel_admin_audit (id BIGSERIAL PRIMARY KEY,admin_action TEXT NOT NULL,target_user_id BIGINT,details JSONB NOT NULL DEFAULT '{}'::jsonb,created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())");
  await pool.query('DELETE FROM duel_sessions WHERE expires_at<NOW()');
 }
 async function issueSession(id){const token=crypto.randomBytes(32).toString('hex');await pool.query("INSERT INTO duel_sessions VALUES($1,$2,NOW()+INTERVAL '30 days')",[hash(token),id]);return token}
@@ -276,7 +279,7 @@ async function handle(ws,m){
   else{const q=await pool.query('SELECT * FROM duel_users WHERE lower(username)=lower($1)',[username]);u=q.rows[0];if(!u||!(await bcrypt.compare(password,u.password_hash)))return send(ws,'error',{message:'Incorrect username or password.'});if(u.is_suspended)return send(ws,'error',{message:'This account is suspended.'})}
   const t=await issueSession(u.id);ws.user=u;send(ws,'authenticated',{token:t,profile:profile(u),ads:await adsFor(u.id)});return;
  }
- if(m.type==='auth'){const u=await getUser(m.token);if(!u)return send(ws,'error',{message:'Session expired or account suspended. Please sign in again.'});ws.user=u;send(ws,'authenticated',{profile:profile(u),ads:await adsFor(u.id)});attachRoom(ws);return}
+ if(m.type==='auth'){const u=await getUser(m.token);if(!u)return send(ws,'error',{message:'Session expired. Please sign in again.'});ws.user=u;send(ws,'authenticated',{profile:profile(u),ads:await adsFor(u.id)});attachRoom(ws);return}
  if(m.type==='leaderboard'){send(ws,'leaderboard',{rows:await leaderboard()});return}
  if(m.type==='spectate'){const code=String(m.code||'').toUpperCase().replace(/[^A-Z0-9]/g,'');const r=rooms.get(code);if(!r||r.players.length!==2)return send(ws,'error',{message:'Live table not found.'});if(r.players.some(p=>p.uid===uid))return send(ws,'error',{message:'You are already playing at this table.'});r.watchers=r.watchers||[];if(!r.watchers.includes(ws))r.watchers.push(ws);ws.spectating=code;send(ws,'room',{room:publicRoom(r),spectating:true});return}
  if(!ws.user)return send(ws,'error',{message:'Sign in first.'});
@@ -356,10 +359,6 @@ const total=cards=>{let n=0,a=0;for(const c of cards){n+=c.r==='A'?11:['J','Q','
 const profile=u=>({id:String(u.id),username:u.username,bankroll:Number(u.bankroll),wins:Number(u.wins),losses:Number(u.losses),draws:Number(u.draws),net:Number(u.net),currentStreak:Number(u.current_streak||0),bestStreak:Number(u.best_streak||0),biggestPot:Number(u.biggest_pot||0),mostCardsWin:Number(u.most_cards_win||0),comebackWins:Number(u.comeback_wins||0),isSuspended:!!u.is_suspended});
 function shuffled(){return createShuffledShoe(6)}
 async function init(){
- await pool.query("ALTER TABLE duel_users ADD COLUMN IF NOT EXISTS is_suspended BOOLEAN NOT NULL DEFAULT FALSE");
- await pool.query("ALTER TABLE duel_users ADD COLUMN IF NOT EXISTS suspension_reason TEXT NOT NULL DEFAULT ''");
- await pool.query("ALTER TABLE duel_users ADD COLUMN IF NOT EXISTS suspended_until TIMESTAMPTZ");
- await pool.query(`CREATE TABLE IF NOT EXISTS duel_admin_audit (id BIGSERIAL PRIMARY KEY, admin_action TEXT NOT NULL, target_user_id BIGINT, details JSONB NOT NULL DEFAULT '{}'::jsonb, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`);
  const schema=await pool.query(`SELECT
   to_regclass('public.duel_users') AS users,
   to_regclass('public.duel_sessions') AS sessions,
@@ -371,7 +370,7 @@ async function init(){
  await pool.query('DELETE FROM duel_sessions WHERE expires_at<NOW()');
 }
 async function issueSession(id){const token=crypto.randomBytes(32).toString('hex');await pool.query("INSERT INTO duel_sessions VALUES($1,$2,NOW()+INTERVAL '30 days')",[hash(token),id]);return token}
-async function getUser(token){if(typeof token!=='string'||token.length!==64)return null;const q=await pool.query(`SELECT u.* FROM duel_sessions s JOIN duel_users u ON u.id=s.user_id WHERE s.token_hash=$1 AND s.expires_at>NOW() AND COALESCE(u.is_suspended,FALSE)=FALSE`,[hash(token)]);return q.rows[0]||null}
+async function getUser(token){if(typeof token!=='string'||token.length!==64)return null;const q=await pool.query(`SELECT u.* FROM duel_sessions s JOIN duel_users u ON u.id=s.user_id WHERE s.token_hash=$1 AND s.expires_at>NOW()`,[hash(token)]);return q.rows[0]||null}
 async function adsFor(uid){const q=await pool.query("SELECT COUNT(*) n FROM duel_ad_rewards WHERE user_id=$1 AND created_at>NOW()-INTERVAL '24 hours'",[uid]);return{daily:5,left:Math.max(0,5-Number(q.rows[0].n)),chips:300}}
 function sendProfile(ws){send(ws,'profile',{profile:profile(ws.user)})}
 function publicRoom(r){
@@ -637,10 +636,6 @@ const total=cards=>{let n=0,a=0;for(const c of cards){n+=c.r==='A'?11:['J','Q','
 const profile=u=>({id:String(u.id),username:u.username,bankroll:Number(u.bankroll),wins:Number(u.wins),losses:Number(u.losses),draws:Number(u.draws),net:Number(u.net),currentStreak:Number(u.current_streak||0),bestStreak:Number(u.best_streak||0),biggestPot:Number(u.biggest_pot||0),mostCardsWin:Number(u.most_cards_win||0),comebackWins:Number(u.comeback_wins||0),isSuspended:!!u.is_suspended});
 function shuffled(){return createShuffledShoe(6)}
 async function init(){
- await pool.query("ALTER TABLE duel_users ADD COLUMN IF NOT EXISTS is_suspended BOOLEAN NOT NULL DEFAULT FALSE");
- await pool.query("ALTER TABLE duel_users ADD COLUMN IF NOT EXISTS suspension_reason TEXT NOT NULL DEFAULT ''");
- await pool.query("ALTER TABLE duel_users ADD COLUMN IF NOT EXISTS suspended_until TIMESTAMPTZ");
- await pool.query(`CREATE TABLE IF NOT EXISTS duel_admin_audit (id BIGSERIAL PRIMARY KEY, admin_action TEXT NOT NULL, target_user_id BIGINT, details JSONB NOT NULL DEFAULT '{}'::jsonb, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`);
  const schema=await pool.query(`SELECT
   to_regclass('public.duel_users') AS users,
   to_regclass('public.duel_sessions') AS sessions,
@@ -652,7 +647,7 @@ async function init(){
  await pool.query('DELETE FROM duel_sessions WHERE expires_at<NOW()');
 }
 async function issueSession(id){const token=crypto.randomBytes(32).toString('hex');await pool.query("INSERT INTO duel_sessions VALUES($1,$2,NOW()+INTERVAL '30 days')",[hash(token),id]);return token}
-async function getUser(token){if(typeof token!=='string'||token.length!==64)return null;const q=await pool.query(`SELECT u.* FROM duel_sessions s JOIN duel_users u ON u.id=s.user_id WHERE s.token_hash=$1 AND s.expires_at>NOW() AND COALESCE(u.is_suspended,FALSE)=FALSE`,[hash(token)]);return q.rows[0]||null}
+async function getUser(token){if(typeof token!=='string'||token.length!==64)return null;const q=await pool.query(`SELECT u.* FROM duel_sessions s JOIN duel_users u ON u.id=s.user_id WHERE s.token_hash=$1 AND s.expires_at>NOW()`,[hash(token)]);return q.rows[0]||null}
 async function adsFor(uid){const q=await pool.query("SELECT COUNT(*) n FROM duel_ad_rewards WHERE user_id=$1 AND created_at>NOW()-INTERVAL '24 hours'",[uid]);return{daily:5,left:Math.max(0,5-Number(q.rows[0].n)),chips:300}}
 function sendProfile(ws){send(ws,'profile',{profile:profile(ws.user)})}
 function publicRoom(r){
@@ -907,7 +902,8 @@ async function handle(ws,m){
 wss.on('connection',ws=>{ws.on('message',raw=>{let m;try{m=JSON.parse(raw.toString())}catch{return}handle(ws,m).catch(e=>{console.error(e);send(ws,'error',{message:'Server error. Please try again.'})})});ws.on('close',()=>{if(ws.spectating){const watched=rooms.get(ws.spectating);if(watched?.watchers)watched.watchers=watched.watchers.filter(x=>x!==ws);ws.spectating=null}if(!ws.user)return;removeQueue(String(ws.user.id));const r=findRoom(ws);if(r&&r.phase==='play'){const p=r.players.find(x=>x.uid===String(ws.user.id));if(p&&p.ws===ws)p.ws=null;}else if(r){r.players=r.players.filter(p=>p.uid!==String(ws.user.id));if(!r.players.length)rooms.delete(r.code);else broadcast(r)}})});
 init().then(()=>server.listen(PORT,()=>console.log('ChickJack Duel listening on '+PORT))).catch(e=>{console.error('Database initialization failed',e);process.exit(1)});
 +values.length);changed.suspension_reason=reason;
-  let until=null;if(body.suspended_until){const d=new Date(body.suspended_until);if(!Number.isFinite(d.getTime()))return res.status(400).json({error:'Invalid suspension expiry.'});until=d.toISOString()}
+  let until=null;
+  if(body.suspended_until){const d=new Date(body.suspended_until);if(!Number.isFinite(d.getTime()))return res.status(400).json({error:'Invalid suspension expiry.'});until=d.toISOString()}
   values.push(until);updates.push('suspended_until=,wss=new WebSocket.Server({server,path:'/duel/ws',maxPayload:8192});
 const rooms=new Map(),queue=[],pendingDemoRewards=new Map();
 const adminSessions=new Map(),adminLoginAttempts=new Map();
@@ -919,10 +915,6 @@ const total=cards=>{let n=0,a=0;for(const c of cards){n+=c.r==='A'?11:['J','Q','
 const profile=u=>({id:String(u.id),username:u.username,bankroll:Number(u.bankroll),wins:Number(u.wins),losses:Number(u.losses),draws:Number(u.draws),net:Number(u.net),currentStreak:Number(u.current_streak||0),bestStreak:Number(u.best_streak||0),biggestPot:Number(u.biggest_pot||0),mostCardsWin:Number(u.most_cards_win||0),comebackWins:Number(u.comeback_wins||0),isSuspended:!!u.is_suspended});
 function shuffled(){return createShuffledShoe(6)}
 async function init(){
- await pool.query("ALTER TABLE duel_users ADD COLUMN IF NOT EXISTS is_suspended BOOLEAN NOT NULL DEFAULT FALSE");
- await pool.query("ALTER TABLE duel_users ADD COLUMN IF NOT EXISTS suspension_reason TEXT NOT NULL DEFAULT ''");
- await pool.query("ALTER TABLE duel_users ADD COLUMN IF NOT EXISTS suspended_until TIMESTAMPTZ");
- await pool.query(`CREATE TABLE IF NOT EXISTS duel_admin_audit (id BIGSERIAL PRIMARY KEY, admin_action TEXT NOT NULL, target_user_id BIGINT, details JSONB NOT NULL DEFAULT '{}'::jsonb, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`);
  const schema=await pool.query(`SELECT
   to_regclass('public.duel_users') AS users,
   to_regclass('public.duel_sessions') AS sessions,
@@ -934,7 +926,7 @@ async function init(){
  await pool.query('DELETE FROM duel_sessions WHERE expires_at<NOW()');
 }
 async function issueSession(id){const token=crypto.randomBytes(32).toString('hex');await pool.query("INSERT INTO duel_sessions VALUES($1,$2,NOW()+INTERVAL '30 days')",[hash(token),id]);return token}
-async function getUser(token){if(typeof token!=='string'||token.length!==64)return null;const q=await pool.query(`SELECT u.* FROM duel_sessions s JOIN duel_users u ON u.id=s.user_id WHERE s.token_hash=$1 AND s.expires_at>NOW() AND COALESCE(u.is_suspended,FALSE)=FALSE`,[hash(token)]);return q.rows[0]||null}
+async function getUser(token){if(typeof token!=='string'||token.length!==64)return null;const q=await pool.query(`SELECT u.* FROM duel_sessions s JOIN duel_users u ON u.id=s.user_id WHERE s.token_hash=$1 AND s.expires_at>NOW()`,[hash(token)]);return q.rows[0]||null}
 async function adsFor(uid){const q=await pool.query("SELECT COUNT(*) n FROM duel_ad_rewards WHERE user_id=$1 AND created_at>NOW()-INTERVAL '24 hours'",[uid]);return{daily:5,left:Math.max(0,5-Number(q.rows[0].n)),chips:300}}
 function sendProfile(ws){send(ws,'profile',{profile:profile(ws.user)})}
 function publicRoom(r){
@@ -1208,7 +1200,7 @@ app.post('/admin/api/users/:id/reset-rewards',adminAuth,async(req,res)=>{
  }catch(e){console.error('Admin reward reset failed',e);res.status(500).json({error:'Could not reset reward capacity.'})}
 });
 app.get('/admin/api/audit',adminAuth,async(_req,res)=>{
- try{const q=await pool.query('SELECT a.id,a.admin_action,a.target_user_id,a.details,a.created_at,u.username FROM duel_admin_audit a LEFT JOIN duel_users u ON u.id=a.target_user_id ORDER BY a.created_at DESC LIMIT 40');res.json({events:q.rows.map(x=>({...x,id:String(x.id),target_user_id:x.target_user_id?String(x.target_user_id):null}))})}
+ try{const q=await pool.query('SELECT a.id,a.admin_action,a.target_user_id,a.details,a.created_at,u.username FROM duel_admin_audit a LEFT JOIN duel_users u ON u.id=a.target_user_id ORDER BY a.created_at DESC LIMIT 40');res.json({events:q.rows.map(x=>({...x,id:String(x.id),target_user_id:x.target_user_id?String(x.target_user_id):null}))}
  catch(e){res.status(500).json({error:'Could not load audit log.'})}
 });
 app.post('/admin/api/logout',adminAuth,(req,res)=>{const token=String(req.headers.authorization||'').replace(/^Bearer /i,'');adminSessions.delete(token);res.json({ok:true})});
@@ -1224,10 +1216,6 @@ const total=cards=>{let n=0,a=0;for(const c of cards){n+=c.r==='A'?11:['J','Q','
 const profile=u=>({id:String(u.id),username:u.username,bankroll:Number(u.bankroll),wins:Number(u.wins),losses:Number(u.losses),draws:Number(u.draws),net:Number(u.net),currentStreak:Number(u.current_streak||0),bestStreak:Number(u.best_streak||0),biggestPot:Number(u.biggest_pot||0),mostCardsWin:Number(u.most_cards_win||0),comebackWins:Number(u.comeback_wins||0),isSuspended:!!u.is_suspended});
 function shuffled(){return createShuffledShoe(6)}
 async function init(){
- await pool.query("ALTER TABLE duel_users ADD COLUMN IF NOT EXISTS is_suspended BOOLEAN NOT NULL DEFAULT FALSE");
- await pool.query("ALTER TABLE duel_users ADD COLUMN IF NOT EXISTS suspension_reason TEXT NOT NULL DEFAULT ''");
- await pool.query("ALTER TABLE duel_users ADD COLUMN IF NOT EXISTS suspended_until TIMESTAMPTZ");
- await pool.query(`CREATE TABLE IF NOT EXISTS duel_admin_audit (id BIGSERIAL PRIMARY KEY, admin_action TEXT NOT NULL, target_user_id BIGINT, details JSONB NOT NULL DEFAULT '{}'::jsonb, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`);
  const schema=await pool.query(`SELECT
   to_regclass('public.duel_users') AS users,
   to_regclass('public.duel_sessions') AS sessions,
@@ -1239,7 +1227,7 @@ async function init(){
  await pool.query('DELETE FROM duel_sessions WHERE expires_at<NOW()');
 }
 async function issueSession(id){const token=crypto.randomBytes(32).toString('hex');await pool.query("INSERT INTO duel_sessions VALUES($1,$2,NOW()+INTERVAL '30 days')",[hash(token),id]);return token}
-async function getUser(token){if(typeof token!=='string'||token.length!==64)return null;const q=await pool.query(`SELECT u.* FROM duel_sessions s JOIN duel_users u ON u.id=s.user_id WHERE s.token_hash=$1 AND s.expires_at>NOW() AND COALESCE(u.is_suspended,FALSE)=FALSE`,[hash(token)]);return q.rows[0]||null}
+async function getUser(token){if(typeof token!=='string'||token.length!==64)return null;const q=await pool.query(`SELECT u.* FROM duel_sessions s JOIN duel_users u ON u.id=s.user_id WHERE s.token_hash=$1 AND s.expires_at>NOW()`,[hash(token)]);return q.rows[0]||null}
 async function adsFor(uid){const q=await pool.query("SELECT COUNT(*) n FROM duel_ad_rewards WHERE user_id=$1 AND created_at>NOW()-INTERVAL '24 hours'",[uid]);return{daily:5,left:Math.max(0,5-Number(q.rows[0].n)),chips:300}}
 function sendProfile(ws){send(ws,'profile',{profile:profile(ws.user)})}
 function publicRoom(r){
