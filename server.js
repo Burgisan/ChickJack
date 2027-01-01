@@ -5,6 +5,7 @@ if(!DATABASE_URL||!SESSION_SECRET){console.error('Missing DATABASE_URL or SESSIO
 const pool=new Pool({connectionString:DATABASE_URL,ssl:{rejectUnauthorized:false},max:5});
 const app=express();app.use(express.json({limit:'8kb'}));
 app.get('/health',(_q,s)=>s.json({ok:true,service:'chickjack-duel'}));
+app.get('/',(_q,s)=>s.sendFile(path.join(__dirname,'index.html')));
 app.get('/duel',(q,s)=>s.sendFile(path.join(__dirname,'index.html')));
 app.get('/duel/client.js',(q,s)=>s.sendFile(path.join(__dirname,'client.js')));
 app.get('/duel/config',(_q,s)=>s.json({name:'ChickJack Duel',adMode:process.env.REWARDED_AD_PROVIDER?'verified-provider-required':'disabled-demo-only'}));
@@ -152,5 +153,4 @@ async function handle(ws,m){
  if(m.type==='rematch'){const r=findRoom(ws);if(!r||r.phase!=='settled')return send(ws,'error',{message:'No finished duel to rematch.'});if(r.players.length!==2||r.players.some(p=>!p.ws||p.ws.readyState!==WebSocket.OPEN))return send(ws,'error',{message:'Both players must still be connected.'});r.result=null;r.phase='waiting';const ok=await startMatch(r,r.players[0],r.players[1]);if(!ok)r.phase='settled';return}
 }
 wss.on('connection',ws=>{ws.on('message',raw=>{let m;try{m=JSON.parse(raw.toString())}catch{return}handle(ws,m).catch(e=>{console.error(e);send(ws,'error',{message:'Server error. Please try again.'})})});ws.on('close',()=>{if(!ws.user)return;removeQueue(String(ws.user.id));const r=findRoom(ws);if(r&&r.phase==='play'){const p=r.players.find(x=>x.uid===String(ws.user.id));if(p&&p.ws===ws)p.ws=null;}else if(r){r.players=r.players.filter(p=>p.uid!==String(ws.user.id));if(!r.players.length)rooms.delete(r.code);else broadcast(r)}})});
-server.listen(PORT,()=>console.log('ChickJack Duel listening on '+PORT));
-init().catch(e=>{console.error('Database initialization failed',e);process.exit(1)});
+init().then(()=>server.listen(PORT,()=>console.log('ChickJack Duel listening on '+PORT))).catch(e=>{console.error('Database initialization failed',e);process.exit(1)});
