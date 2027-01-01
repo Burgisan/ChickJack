@@ -210,7 +210,7 @@ async function handle(ws,m){
   const old=queue.findIndex(x=>x.uid===uid);if(old>=0)return send(ws,'error',{message:'Already searching.'});
   const opponent=queue.find(x=>x.ws.readyState===WebSocket.OPEN&&String(x.uid)!==uid);
   if(opponent){removeQueue(opponent.uid);const p={uid,name:ws.user.username,ws,cards:[],held:false};await newRoom(opponent,p)}
-  else{const entry={uid,name:ws.user.username,ws,cards:[],held:false};queue.push(entry);send(ws,'error',{message:'Searching for an opponent… AI opponent will join if nobody is available.'});entry.timer=setTimeout(async()=>{if(!queue.includes(entry))return;removeQueue(uid);if(ws.readyState!==WebSocket.OPEN||findRoom(ws))return;const bot={uid:'bot-'+crypto.randomBytes(8).toString('hex'),name:'Dealer AI',ws:null,bot:true,cards:[],held:false};await newRoom(entry,bot)},2500)}return
+  else{const entry={uid,name:ws.user.username,ws,cards:[],held:false};queue.push(entry);send(ws,'error',{message:'Searching for an opponent… AI opponent will join if nobody is available.'});entry.timer=setTimeout(async()=>{if(!queue.includes(entry))return;removeQueue(uid);if(ws.readyState!==WebSocket.OPEN||findRoom(ws))return;const bot={uid:'bot-'+crypto.randomBytes(8).toString('hex'),name:'Dealer AI',ws:null,bot:true,cards:[],held:false};await newRoom(entry,bot)},1200)}return
  }
  if(m.type==='action'){await action(ws,m);return}
  if(m.type==='leave'){await leave(ws);ws.roomCode=null;return}
