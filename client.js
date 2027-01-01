@@ -13,7 +13,7 @@ function handle(m){
  if(m.type==='authenticated'){if(room){room=null;location.reload();return}profile=m.profile;token=m.token||token;if(token)localStorage.setItem('chickjack_token',token);$('authOverlay').classList.add('hidden');updateTop();send('leaderboard');send('ads');return}
  if(m.type==='profile'){profile=m.profile;updateTop();send('ads');return}
  if(m.type==='ads'){const el=$('adRewardMeta');if(el)el.textContent=m.left+' of '+m.daily+' daily demo rewards available · 300 chips';return}
- if(m.type==='demo_ad_started'){rewardRequestPending=true;if(rewardAckTimer){clearTimeout(rewardAckTimer);rewardAckTimer=null}const b=$('watchAdBtn');if(b){b.disabled=true;b.textContent='Reward processing…'}showDemoAd(m.duration||5);return}
+ if(m.type==='demo_ad_started'){rewardRequestPending=true;if(rewardAckTimer){clearTimeout(rewardAckTimer);rewardAckTimer=null}const b=$('watchAdBtn');if(b){b.disabled=true;b.textContent='Reward processing…'}return}
  if(m.type==='demo_ad_complete'){rewardRequestPending=false;if(rewardAckTimer){clearTimeout(rewardAckTimer);rewardAckTimer=null}closeDemoAd();const b=$('watchAdBtn');if(b){b.disabled=false;b.textContent='▶ Watch ad · +300'}notice('Demo reward: +300 chips');return}
  
  if(m.type==='leaderboard'){paintLeaderboard(m.rows||[]);return}
@@ -92,13 +92,30 @@ function requestDemoReward(){
  if(rewardRequestPending)return;
  rewardRequestPending=true;
  const b=$('watchAdBtn'),meta=$('adRewardMeta');
- if(b){b.disabled=true;b.textContent='Connecting…'}
- if(meta)meta.textContent='Connecting to reward service…';
+ if(b){b.disabled=true;b.textContent='Demo running…'}
+ if(meta)meta.textContent='5-second demo placeholder · +300 chips';
+ showDemoAd(5);
  const started=Date.now();
  const attempt=()=>{
   if(!rewardRequestPending)return;
-  if(socket&&socket.readyState===WebSocket.OPEN){send('reward');if(b)b.textContent='Starting…';if(meta)meta.textContent='Waiting for reward service…';if(rewardAckTimer)clearTimeout(rewardAckTimer);rewardAckTimer=setTimeout(()=>{if(!rewardRequestPending)return;rewardRequestPending=false;if(b){b.disabled=false;b.textContent='▶ Watch ad · +300'}if(meta)meta.textContent='Reward service did not respond. Please tap to retry.';notice('Could not start the demo reward. Please try again.');},12000);return}
-  if(Date.now()-started>9000){rewardRequestPending=false;if(b){b.disabled=false;b.textContent='▶ Watch ad · +300'}if(meta)meta.textContent='Connection unavailable. Tap to try again.';return}
+  if(socket&&socket.readyState===WebSocket.OPEN){
+   send('reward');
+   if(rewardAckTimer)clearTimeout(rewardAckTimer);
+   rewardAckTimer=setTimeout(()=>{
+    if(!rewardRequestPending)return;
+    rewardRequestPending=false;closeDemoAd();
+    if(b){b.disabled=false;b.textContent='▶ Watch ad · +300'}
+    if(meta)meta.textContent='Reward service did not respond. Please try again.';
+    notice('Reward could not be confirmed. Please try again.');
+   },12000);
+   return;
+  }
+  if(Date.now()-started>9000){
+   rewardRequestPending=false;closeDemoAd();
+   if(b){b.disabled=false;b.textContent='▶ Watch ad · +300'}
+   if(meta)meta.textContent='Connection unavailable. Tap to try again.';
+   return;
+  }
   setTimeout(attempt,250);
  };
  attempt();
