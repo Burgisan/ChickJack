@@ -53,7 +53,7 @@ async function startMatch(r,a,b){
   }
   await db.query('COMMIT');
   for(let i=0;i<2;i++){const p=[a,b][i];if(p.bot)continue;p.ws.user=reserved[i];send(p.ws,'profile',{profile:profile(reserved[i])});p.ws.roomCode=r.code}
-  r.deck=shuffled();a.cards=[draw(r),draw(r)];b.cards=[draw(r),draw(r)];a.held=false;b.held=false;r.phase='play';
+  if(r.botTimer){clearTimeout(r.botTimer);r.botTimer=null;}r.actionBusy=false;r.deck=shuffled();a.cards=[draw(r)];b.cards=[draw(r)];a.held=false;b.held=false;r.phase='play';
   const at=total(a.cards),bt=total(b.cards);
   r.turn=at===21||bt===21?null:r.players[crypto.randomInt(2)].uid;
   broadcast(r);
@@ -164,7 +164,18 @@ async function action(ws,msg){
   r.actionBusy=false;
  }
 }
-async function leave(ws){const r=findRoom(ws);if(!r)return;const p=r.players.find(x=>x.uid===String(ws.user.id));if(r.phase==='play')await settle(r,r.players.find(x=>x.uid!==p.uid).uid,p.name+' left the duel.');else{rooms.delete(r.code);p.ws=null}ws.roomCode=null}
+async function leave(ws){
+ const r=findRoom(ws);
+ if(!r){ws.roomCode=null;send(ws,'left');return;}
+ const p=r.players.find(x=>x.uid===String(ws.user.id));
+ if(r.phase==='play')await settle(r,r.players.find(x=>x.uid!==p.uid).uid,p.name+' left the duel.');
+ if(r.botTimer){clearTimeout(r.botTimer);r.botTimer=null;}
+ rooms.delete(r.code);
+ for(const player of r.players){
+  if(player.ws){player.ws.roomCode=null;send(player.ws,'left',{reason:player.uid===p.uid?'You left the table.':p.name+' left the table.'});}
+ }
+ ws.roomCode=null;
+}
 async function handle(ws,m){
  if(!m||typeof m.type!=='string')return;
  if(m.type==='register'||m.type==='login'){
@@ -199,11 +210,11 @@ async function handle(ws,m){
   const old=queue.findIndex(x=>x.uid===uid);if(old>=0)return send(ws,'error',{message:'Already searching.'});
   const opponent=queue.find(x=>x.ws.readyState===WebSocket.OPEN&&String(x.uid)!==uid);
   if(opponent){removeQueue(opponent.uid);const p={uid,name:ws.user.username,ws,cards:[],held:false};await newRoom(opponent,p)}
-  else{const entry={uid,name:ws.user.username,ws,cards:[],held:false};queue.push(entry);send(ws,'error',{message:'Searching for an opponent… AI opponent will join if nobody is available.'});entry.timer=setTimeout(async()=>{if(!queue.includes(entry)||ws.readyState!==WebSocket.OPEN)return;removeQueue(uid);if(findRoom(ws))return;const bot={uid:'bot-'+crypto.randomBytes(8).toString('hex'),name:'Dealer AI',ws:null,bot:true,cards:[],held:false};await newRoom(entry,bot)},8000)}return
+  else{const entry={uid,name:ws.user.username,ws,cards:[],held:false};queue.push(entry);send(ws,'error',{message:'Searching for an opponent… AI opponent will join if nobody is available.'});entry.timer=setTimeout(async()=>{if(!queue.includes(entry))return;removeQueue(uid);if(ws.readyState!==WebSocket.OPEN||findRoom(ws))return;const bot={uid:'bot-'+crypto.randomBytes(8).toString('hex'),name:'Dealer AI',ws:null,bot:true,cards:[],held:false};await newRoom(entry,bot)},2500)}return
  }
  if(m.type==='action'){await action(ws,m);return}
  if(m.type==='leave'){await leave(ws);ws.roomCode=null;return}
- if(m.type==='rematch'){const r=findRoom(ws);if(!r||r.phase!=='settled')return send(ws,'error',{message:'No finished duel to rematch.'});if(r.players.length!==2||r.players.some(p=>!p.ws||p.ws.readyState!==WebSocket.OPEN))return send(ws,'error',{message:'Both players must still be connected.'});r.result=null;r.phase='waiting';const ok=await startMatch(r,r.players[0],r.players[1]);if(!ok)r.phase='settled';return}
+ if(m.type==='rematch'){const r=findRoom(ws);if(!r||r.phase!=='settled')return send(ws,'error',{message:'No finished duel to rematch.'});if(r.players.length!==2||r.players.some(p=>!p.bot&&(!p.ws||p.ws.readyState!==WebSocket.OPEN)))return send(ws,'error',{message:'Both players must still be connected.'});if(r.botTimer){clearTimeout(r.botTimer);r.botTimer=null;}r.result=null;r.phase='waiting';const ok=await startMatch(r,r.players[0],r.players[1]);if(!ok)r.phase='settled';return}
 }
 wss.on('connection',ws=>{ws.on('message',raw=>{let m;try{m=JSON.parse(raw.toString())}catch{return}handle(ws,m).catch(e=>{console.error(e);send(ws,'error',{message:'Server error. Please try again.'})})});ws.on('close',()=>{if(!ws.user)return;removeQueue(String(ws.user.id));const r=findRoom(ws);if(r&&r.phase==='play'){const p=r.players.find(x=>x.uid===String(ws.user.id));if(p&&p.ws===ws)p.ws=null;}else if(r){r.players=r.players.filter(p=>p.uid!==String(ws.user.id));if(!r.players.length)rooms.delete(r.code);else broadcast(r)}})});
 init().then(()=>server.listen(PORT,()=>console.log('ChickJack Duel listening on '+PORT))).catch(e=>{console.error('Database initialization failed',e);process.exit(1)});
