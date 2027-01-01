@@ -118,8 +118,8 @@ async function settle(r,winner,reason){
    const won=p.uid===winner,drawn=!winner;
    const payout=drawn?(p.contributed||0):won?(r.pot||0):0;
    const netDelta=drawn?0:payout-(p.contributed||0);
-   const cardsPlayed=r.players.reduce((n,x)=>n+x.cards.length,0);
-   await db.query(`UPDATE duel_users SET bankroll=bankroll+$1,wins=wins+$2,losses=losses+$3,draws=draws+$4,net=net+$5,current_streak=CASE WHEN $2=1 THEN current_streak+1 WHEN $3=1 THEN 0 ELSE current_streak END,best_streak=GREATEST(best_streak,CASE WHEN $2=1 THEN current_streak+1 ELSE current_streak END),biggest_pot=GREATEST(biggest_pot,$7),most_cards_win=GREATEST(most_cards_win,CASE WHEN $2=1 THEN $8 ELSE 0 END),comeback_wins=comeback_wins+CASE WHEN $2=1 AND $9 THEN 1 ELSE 0 END WHERE id=$6`,[payout,won?1:0,(!won&&!drawn)?1:0,drawn?1:0,netDelta,p.uid,won?(r.pot||0):0,Math.max(0,cardsPlayed-2),!!p.wasBehind]);
+   const cardsPlayed=p.cards.length;
+   await db.query(`UPDATE duel_users SET bankroll=bankroll+$1,wins=wins+$2,losses=losses+$3,draws=draws+$4,net=net+$5,current_streak=CASE WHEN $2=1 THEN current_streak+1 WHEN $3=1 THEN 0 ELSE current_streak END,best_streak=GREATEST(best_streak,CASE WHEN $2=1 THEN current_streak+1 ELSE current_streak END),biggest_pot=GREATEST(biggest_pot,$7),most_cards_win=GREATEST(most_cards_win,CASE WHEN $2=1 THEN $8 ELSE 0 END),comeback_wins=comeback_wins+CASE WHEN $2=1 AND $9 THEN 1 ELSE 0 END WHERE id=$6`,[payout,won?1:0,(!won&&!drawn)?1:0,drawn?1:0,netDelta,p.uid,won?(r.pot||0):0,Math.max(0,cardsPlayed-1),!!p.wasBehind]);
   }
   const humanIds=r.players.filter(p=>!p.bot).map(p=>p.uid);
   const q=humanIds.length?await db.query('SELECT id,username,bankroll,wins,losses,draws,net FROM duel_users WHERE id=ANY($1::bigint[])',[humanIds]):{rows:[]};
