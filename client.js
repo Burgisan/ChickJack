@@ -26,7 +26,7 @@ function handle(m){
  
 }
 function notice(t){const el=$('homeNotice');if(el)el.textContent=t;const roomEl=$('roomNotice');if(roomEl)roomEl.textContent=t}
-let demoAdTimer=null,rewardRequestPending=false;
+let demoAdTimer=null,rewardRequestPending=false,rewardAckTimer=null;
 function closeDemoAd(){if(demoAdTimer){clearInterval(demoAdTimer);demoAdTimer=null}const el=$('demoAdOverlay');if(el)el.remove();document.documentElement.style.overflow='';document.body.style.overflow='';}
 function showDemoAd(seconds){
  closeDemoAd();
@@ -97,7 +97,7 @@ function requestDemoReward(){
  const started=Date.now();
  const attempt=()=>{
   if(!rewardRequestPending)return;
-  if(socket&&socket.readyState===WebSocket.OPEN){send('reward');if(b)b.textContent='Starting…';if(meta)meta.textContent='Opening the 5-second demo…';return}
+  if(socket&&socket.readyState===WebSocket.OPEN){send('reward');if(b)b.textContent='Starting…';if(meta)meta.textContent='Waiting for reward service…';if(rewardAckTimer)clearTimeout(rewardAckTimer);rewardAckTimer=setTimeout(()=>{if(!rewardRequestPending)return;rewardRequestPending=false;if(b){b.disabled=false;b.textContent='▶ Watch ad · +300'}if(meta)meta.textContent='Reward service did not respond. Please tap to retry.';notice('Could not start the demo reward. Please try again.');},12000);return}
   if(Date.now()-started>9000){rewardRequestPending=false;if(b){b.disabled=false;b.textContent='▶ Watch ad · +300'}if(meta)meta.textContent='Connection unavailable. Tap to try again.';return}
   setTimeout(attempt,250);
  };
