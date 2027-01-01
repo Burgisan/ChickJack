@@ -1,0 +1,10 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict');
+const{ROUND_GRACE_MS,DISCONNECT_GRACE_MS,winnerFromTotals,createSeries,recordSeriesRound,shouldDeferLeave,roundDeadline,delayUntil,disconnectExpired,seriesResultFor}=require('./match-flow');
+test('round winner handles both sides and ties',()=>{assert.equal(winnerFromTotals([20,18],['a','b']),'a');assert.equal(winnerFromTotals([17,21],['a','b']),'b');assert.equal(winnerFromTotals([19,19],['a','b']),null)});
+test('series records wins and ignores drawn rounds',()=>{let s=createSeries(['a','b']);s=recordSeriesRound(s,['a','b'],'a');s=recordSeriesRound(s,['a','b'],null);s=recordSeriesRound(s,['a','b'],'b');assert.deepEqual(s.scoreByUid,{a:1,b:1});assert.equal(s.rounds,3);assert.equal(s.complete,false)});
+test('first-to-three series ends immediately at three wins',()=>{let s=createSeries(['a','b']);for(const w of ['a','b','a','a'])s=recordSeriesRound(s,['a','b'],w);assert.equal(s.complete,true);assert.equal(s.winnerId,'a');assert.equal(s.scoreByUid.a,3);assert.equal(recordSeriesRound(s,['a','b'],'b').rounds,4)});
+test('series score is returned in display order',()=>{let s=recordSeriesRound(createSeries(['left','right']),['left','right'],'right');assert.deepEqual(seriesResultFor(s,['left','right']),{target:3,rounds:1,scoreByUid:{left:0,right:1},winnerId:null,complete:false,playerOneScore:0,playerTwoScore:1})});
+test('leave defers during a round and its result grace period',()=>{for(const p of ['play','settling','settled','starting'])assert.equal(shouldDeferLeave(p),true);for(const p of ['waiting','awaiting_human','series_complete'])assert.equal(shouldDeferLeave(p),false)});
+test('round grace is two seconds and delay is nonnegative',()=>{const d=roundDeadline(10000);assert.equal(d,10000+ROUND_GRACE_MS);assert.equal(delayUntil(d,10000),2000);assert.equal(delayUntil(d,12000),0)});
+test('disconnect grace leaves time for reconnect before expiry',()=>{assert.equal(disconnectExpired(1000,1000+DISCONNECT_GRACE_MS-1),false);assert.equal(disconnectExpired(1000,1000+DISCONNECT_GRACE_MS),true)});
