@@ -57,7 +57,7 @@ function handle(m){
  if(m.type==='leaderboard'){paintLeaderboard(m.rows||[]);return}
  if(m.type==='history'){matchHistoryRows=m.rows||[];renderHistory();return}
  if(m.type==='room'){roomActionPending=false;const previous=room;room=m.room;spectating=!!m.spectating;const self=room.players?.find(p=>String(p.userId)===String(profile?.id));if(self?.leaveAfterRound)leaveRequestActive=true;if(!spectating&&room.players.length<2&&room.phase==='waiting')updateRoomUrl(room.code);if(previous&&room.phase==='settled'&&room.result){const key=room.code+':'+(room.result.roundId||1);if(lastOutcomeKey!==key){lastOutcomeKey=key;const win=room.result.winnerId;playSound(!win?'draw':win===profile?.id?(String(room.result.reason||'').includes('bust')?'bust':'win'):'loss')}}gameEntryPending=false;if(rewardRequestPending)cancelLocalRewardForGame();refreshAdControl();renderRoom();return}
- if(m.type==='emote'){if(m.emote&&m.emote.id!==lastEmoteId){lastEmoteId=m.emote.id;showEmote(m.emote)}return}
+ if(m.type==='emote'){if(m.emote&&m.emote.id!==lastEmoteId){lastEmoteId=m.emote.id;showEmote({id:m.emote.id,userId:m.emote.userId,emoji:m.emote.emoji})}return}
  if(m.type==='leaving'){clearLeaveAck();leaveRequestActive=true;pendingLeaveRequest=false;const deferred=!!m.deferred;const status=$('roomNotice');if(status)status.textContent=m.message||'Leaving table…';const button=$('leaveBtn');if(button){button.disabled=true;button.textContent=deferred?'Leaving after round…':'Leaving…'}if(!deferred)armLeaveAck();return}
  if(m.type==='left'){clearLeaveAck();leaveRequestActive=false;pendingLeaveRequest=false;room=null;spectating=false;gameEntryPending=false;updateRoomUrl(null);refreshAdControl();location.reload();return}
  if(m.type==='tables'){return}
@@ -98,18 +98,17 @@ function paintLeaderboard(rows){$('leaderRows').innerHTML=rows.length?rows.slice
 function renderHistory(){const el=$('matchHistory');if(!el)return;const toggle=$('historyToggle');if(matchHistoryRows.length<=6)historyExpanded=false;if(toggle){toggle.hidden=matchHistoryRows.length<=6;toggle.textContent=historyExpanded?'SHOW LESS':'SHOW ALL ('+matchHistoryRows.length+')';toggle.setAttribute('aria-expanded',String(historyExpanded))}if(!matchHistoryRows.length){el.innerHTML='<div class="history-empty">Your recent duels will appear here.</div>';return}const rows=historyExpanded?matchHistoryRows:matchHistoryRows.slice(0,6);el.innerHTML=rows.map(row=>{const delta=Number(row.chipsDelta)||0,date=row.createdAt?new Date(row.createdAt).toLocaleDateString(undefined,{day:'2-digit',month:'short'}):'';return '<div class="history-row"><div class="history-result '+String(row.outcome||'').toLowerCase()+'">'+escapeHtml(row.outcome||'—')+'</div><div class="history-main"><b>'+escapeHtml(row.opponent||'Unknown opponent')+'</b><small>DUEL · '+row.myTotal+'–'+row.opponentTotal+' · '+date+'</small></div><div class="history-delta '+(delta>0?'positive':delta<0?'negative':'')+'">'+(delta>0?'+':'')+money(delta)+'</div></div>'}).join('')}
 function escapeHtml(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 function cardHTML(c){if(c.hidden)return '<div class="playingcard back">✦</div>';const red=c.s==='♥'||c.s==='♦';return '<div class="playingcard '+(red?'red':'')+'"><span>'+c.r+'</span><span class="suit">'+c.s+'</span><span class="bottom">'+c.r+'</span></div>'}
-const EMOTES=['😂','😬','😎','😭','🔥','👏','🤯','🫣','💀','🧠'];
-const QUICK=['Bluff','Nervous','Confident','Nice try','Your move','Feeling lucky?','I wouldn’t.'];
+const EMOTES=['😂','😬','😎','😭','🔥','👏','🤯','🫣','💀','🧠','😡'];
 function cryptoId(){return Math.random().toString(36).slice(2)+Date.now().toString(36)}
 function showEmote(e){
  const stage=$('emoteStage');if(!stage)return;
  const node=document.createElement('div');node.className='emote-float '+(e.userId===profile?.id?'mine':'theirs');
- node.textContent=e.message||e.emoji||'💬';
+ node.textContent=e.emoji||'💬';
  node.style.setProperty('--drift',(Math.random()*90-45)+'px');
  node.style.setProperty('--lane',(Math.random()*70+15)+'%');
  stage.appendChild(node);setTimeout(()=>{if(node.isConnected)node.remove()},2600);
 }
-function emoteMarkup(){return '<div class="emote-launch"><button class="emote-toggle" id="emoteToggle">☺ REACT</button></div><div class="emote-tray '+(emoteOpen?'':'hidden')+'" id="emoteTray">'+EMOTES.map(e=>'<button class="emote" data-emoji="'+e+'" aria-label="Send '+e+'">'+e+'</button>').join('')+QUICK.map(t=>'<button class="quick-reaction" data-message="'+t+'">'+t+'</button>').join('')+'</div>'}
+function emoteMarkup(){return '<div class="emote-launch"><button class="emote-toggle" id="emoteToggle">☺ REACT</button></div><div class="emote-tray '+(emoteOpen?'':'hidden')+'" id="emoteTray">'+EMOTES.map(e=>'<button class="emote" data-emoji="'+e+'" aria-label="Send '+e+'">'+e+'</button>').join('')+'</div>'}
 function renderRoom(){
  const r=room;let me=r.players.find(p=>p.userId===profile?.id);let opp=r.players.find(p=>p.userId!==profile?.id);if(spectating&&!me){me=r.players[0];opp=r.players[1]}
  $('tableStatus').innerHTML='<span class="dot"></span>'+escapeHtml(r.phase.toUpperCase());
@@ -134,7 +133,7 @@ function renderRoom(){
  if($('rematchBtn'))$('rematchBtn').onclick=()=>send('rematch');
  if($('emoteToggle'))$('emoteToggle').onclick=()=>{emoteOpen=!emoteOpen;const tray=$('emoteTray');tray.classList.toggle('hidden',!emoteOpen)};
  document.querySelectorAll('.emote[data-emoji]').forEach(btn=>btn.onclick=()=>{const id=cryptoId();lastEmoteId=id;showEmote({id,userId:profile.id,emoji:btn.dataset.emoji});send('action',{action:'emote',emoji:btn.dataset.emoji,clientId:id});emoteOpen=false;$('emoteTray').classList.add('hidden')});
- document.querySelectorAll('.quick-reaction[data-message]').forEach(btn=>btn.onclick=()=>{const id=cryptoId();lastEmoteId=id;showEmote({id,userId:profile.id,message:btn.dataset.message});send('action',{action:'emote',message:btn.dataset.message,clientId:id});emoteOpen=false;$('emoteTray').classList.add('hidden')});
+ 
 }
 function showAuth(mode){authMode=mode;$('authOverlay').classList.remove('hidden');$('authTitle').textContent=mode==='login'?'Welcome back':'Create your player';$('authHint').textContent=mode==='login'?'Sign in to enter the arena.':'Choose a handle and secure password.';$('authSubmit').textContent=mode==='login'?'Sign in':'Create account';$('switchText').textContent=mode==='login'?'New here?':'Already have an account?';$('switchAuth').textContent=mode==='login'?'Create account':'Sign in';$('adultRow').style.display=mode==='register'?'block':'none';$('termsRow').style.display=mode==='register'?'block':'none';$('termsCheck').checked=false;$('authNotice').textContent='';$('password').autocomplete=mode==='login'?'current-password':'new-password'}
 $('accountBtn').onclick=()=>profile?(()=>{if(confirm('Sign out of JickJack?')){token='';profile=null;localStorage.removeItem('chickjack_token');updateTop();}})():showAuth('login');
