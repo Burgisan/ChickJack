@@ -10,8 +10,9 @@ function connect(){
 }
 function send(type,data={}){if(socket&&socket.readyState===1)socket.send(JSON.stringify({type,...data}));}
 function handle(m){
- if(m.type==='authenticated'){if(room){room=null;location.reload();return}profile=m.profile;token=m.token||token;if(token)localStorage.setItem('chickjack_token',token);$('authOverlay').classList.add('hidden');updateTop();send('leaderboard');return}
- if(m.type==='profile'){profile=m.profile;updateTop();return}
+ if(m.type==='authenticated'){if(room){room=null;location.reload();return}profile=m.profile;token=m.token||token;if(token)localStorage.setItem('chickjack_token',token);$('authOverlay').classList.add('hidden');updateTop();send('leaderboard');send('ads');return}
+ if(m.type==='profile'){profile=m.profile;updateTop();send('ads');return}
+ if(m.type==='ads'){const el=$('adRewardMeta');if(el)el.textContent=m.left+' of '+m.daily+' daily rewards available · 300 chips';return}
  
  if(m.type==='leaderboard'){paintLeaderboard(m.rows||[]);return}
  if(m.type==='room'){room=m.room;spectating=!!m.spectating;renderRoom();if(room.lastEmote&&room.lastEmote.id!==lastEmoteId){lastEmoteId=room.lastEmote.id;showEmote(room.lastEmote)}return}
@@ -31,8 +32,10 @@ const QUICK=['Bluff','Nervous','Confident','Nice try','Your move','Feeling lucky
 function showEmote(e){
  const stage=$('emoteStage');if(!stage)return;
  const node=document.createElement('div');node.className='emote-float '+(e.userId===profile?.id?'mine':'theirs');
- node.innerHTML='<span>'+(e.message?escapeHtml(e.message):e.emoji)+'</span><span class="caption">'+(e.userId===profile?.id?'YOU':'OPPONENT')+'</span>';
- stage.replaceChildren(node);setTimeout(()=>{if(node.isConnected)node.remove()},1800);
+ node.textContent=e.message||e.emoji||'💬';
+ node.style.setProperty('--drift',(Math.random()*90-45)+'px');
+ node.style.setProperty('--lane',(Math.random()*70+15)+'%');
+ stage.appendChild(node);setTimeout(()=>{if(node.isConnected)node.remove()},2600);
 }
 function emoteMarkup(){return '<div class="emote-launch"><button class="emote-toggle" id="emoteToggle">☺ REACT</button></div><div class="emote-tray '+(emoteOpen?'':'hidden')+'" id="emoteTray">'+EMOTES.map(e=>'<button class="emote" data-emoji="'+e+'" aria-label="Send '+e+'">'+e+'</button>').join('')+QUICK.map(t=>'<button class="quick-reaction" data-message="'+t+'">'+t+'</button>').join('')+'</div>'}
 function renderRoom(){
@@ -48,7 +51,7 @@ function renderRoom(){
  else if(r.phase==='play'){const mine=r.currentUserId===profile.id;title=mine?'Your move':'Opponent is thinking';sub=mine?'Draw another card (+100 chips to the pot) or hold.':(opp?.isBot?'Dealer AI is playing by the book.':'Waiting for '+escapeHtml(opp?.name||'opponent')+'.');controls=mine?'<button class="btn primary draw" id="drawBtn">＋ Draw · 100 chips</button><button class="btn subtle hold" id="holdBtn">Hold</button>':'<button class="btn subtle" disabled>Waiting for opponent…</button>'}
  else if(r.phase==='settled'){title=r.result?.winnerId===profile.id?'You win the duel':r.result?.winnerId?'You lost this duel':'It’s a draw';sub=(r.result?.reason||'Match settled')+' · '+((r.result?.deltaByUid?.[profile.id]||0)>0?'+':'')+money(r.result?.deltaByUid?.[profile.id]||0)+' chips';controls='<button class="btn primary" id="rematchBtn">Play again</button><button class="btn subtle" id="leaveBtn">Leave table</button>'}
  else {title='Match lobby';sub='Waiting for the duel to begin.';controls=''}
- $('arena').innerHTML=body+'<div class="potline" data-pot="'+(r.pot||0)+'">POT · '+money(r.pot||0)+' CHIPS</div><div class="centerstatus"><div class="turntitle">'+title+'</div><div class="turnsub">'+sub+'</div>'+(r.lastAction?'<div class="last-action">LAST ACTION · '+escapeHtml(r.lastAction.text)+'</div>':'')+'</div><div class="controls">'+controls+'</div>'+(spectating?'':'<div class="notice" id="roomNotice"></div>')+(spectating?'':emoteMarkup());
+ $('arena').innerHTML='<div class="emote-stage" id="emoteStage" aria-live="polite"></div>'+body+'<div class="potline" data-pot="'+(r.pot||0)+'">POT · '+money(r.pot||0)+' CHIPS</div><div class="centerstatus"><div class="turntitle">'+title+'</div><div class="turnsub">'+sub+'</div>'+(r.lastAction?'<div class="last-action">LAST ACTION · '+escapeHtml(r.lastAction.text)+'</div>':'')+'</div><div class="controls">'+controls+'</div>'+(spectating?'':'<div class="notice" id="roomNotice"></div>')+(spectating?'':emoteMarkup());
  const potEl=document.querySelector('.potline');if(potEl&&lastPot!==null&&(r.pot||0)>lastPot){potEl.classList.add('bump');setTimeout(()=>potEl.classList.remove('bump'),420)}lastPot=r.pot||0;
  if($('drawBtn'))$('drawBtn').onclick=()=>send('action',{action:'draw'});
  if($('holdBtn'))$('holdBtn').onclick=()=>send('action',{action:'hold'});
@@ -68,6 +71,7 @@ $('quickBtn').onclick=()=>profile?send('quickmatch'):showAuth('login');
 $('createBtn').onclick=()=>profile?send('create'):showAuth('login');
 $('joinBtn').onclick=()=>profile?send('join',{code:$('joinCode').value.trim().toUpperCase()}):showAuth('login');
 $('refreshBtn').onclick=()=>{send('profile');send('leaderboard')};
+$('watchAdBtn').onclick=()=>send('reward');
 $('spectateBtn').onclick=()=>{if(!profile)return showAuth('login');const code=prompt('Enter the live table code to spectate:');if(code)send('spectate',{code:code.trim().toUpperCase()})};
 
 connect();setInterval(()=>{if(socket?.readyState===1){send('leaderboard')}},30000);
