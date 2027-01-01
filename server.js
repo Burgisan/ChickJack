@@ -17,7 +17,7 @@ const server=http.createServer(app),wss=new WebSocket.Server({server,path:'/duel
 const rooms=new Map(),queue=[],pendingDemoRewards=new Map(),aiNextRoundQueue=[];
 let aiPairingBusy=false;
 const {createShuffledShoe}=require('./shoe');
-const {ROUND_GRACE_MS,DISCONNECT_GRACE_MS,winnerFromTotals,createSeries,recordSeriesRound,shouldDeferLeave,roundDeadline,delayUntil,disconnectExpired,seriesResultFor}=require('./match-flow');
+const {ROUND_GRACE_MS,DISCONNECT_GRACE_MS,AI_FALLBACK_RETRY_MS,winnerFromTotals,shouldDeferLeave,roundDeadline,delayUntil,disconnectExpired,shouldResumeAiFallback}=require('./match-flow');
 const hash=s=>crypto.createHmac('sha256',SESSION_SECRET).update(s).digest('hex');
 const send=(ws,type,data={})=>{if(ws?.readyState===WebSocket.OPEN)ws.send(JSON.stringify({type,...data}))};
 app.use('/admin',require('./admin')(pool,wss,send));
@@ -42,7 +42,7 @@ async function getUser(token){if(typeof token!=='string'||token.length!==64)retu
 async function adsFor(uid){const q=await pool.query("SELECT COUNT(*) n FROM duel_ad_rewards WHERE user_id=$1 AND created_at>NOW()-INTERVAL '24 hours'",[uid]);return{daily:5,left:Math.max(0,5-Number(q.rows[0].n)),chips:300}}
 function sendProfile(ws){send(ws,'profile',{profile:profile(ws.user)})}
 function publicRoom(r){
- return {code:r.code,phase:r.phase,pot:r.pot||0,currentUserId:r.turn,lastAction:r.lastAction||null,aiFallback:!!r.aiFallback,matchMode:r.matchMode||'quickmatch',nextRoundAt:r.nextRoundAt||null,series:r.series?seriesResultFor(r.series,r.players.map(p=>p.uid)):null,players:(r.phase==='awaiting_human'?r.players.filter(p=>!p.bot):r.players).map(p=>({userId:p.uid,name:p.name,online:!!p.bot||!!p.ws,isBot:!!p.bot,cards:p.cards,total:total(p.cards),held:p.held,leaveAfterRound:!!p.leaveAfterRound})),result:r.result||null,lastEmote:r.lastEmote||null};
+ return {code:r.code,phase:r.phase,pot:r.pot||0,currentUserId:r.turn,lastAction:r.lastAction||null,aiFallback:!!r.aiFallback,matchMode:r.matchMode||'quickmatch',nextRoundAt:r.nextRoundAt||null,players:(r.phase==='awaiting_human'?r.players.filter(p=>!p.bot):r.players).map(p=>({userId:p.uid,name:p.name,online:!!p.bot||!!p.ws,isBot:!!p.bot,cards:p.cards,total:total(p.cards),held:p.held,leaveAfterRound:!!p.leaveAfterRound})),result:r.result||null,lastEmote:r.lastEmote||null};
 }
 function broadcast(r){for(const p of r.players)send(p.ws,'room',{room:publicRoom(r)});for(const ws of (r.watchers||[]))send(ws,'room',{room:publicRoom(r),spectating:true})}
 function code(){return crypto.randomBytes(3).toString('hex').toUpperCase().slice(0,5)}
@@ -51,6 +51,7 @@ function removeQueue(uid){for(let i=queue.length-1;i>=0;i--)if(queue[i].uid===ui
 function removeAiWaitingRoom(room){
  if(!room)return;
  if(room.aiTransitionTimer){clearTimeout(room.aiTransitionTimer);room.aiTransitionTimer=null;}
+ if(room.aiFallbackRetryTimer){clearTimeout(room.aiFallbackRetryTimer);room.aiFallbackRetryTimer=null;}
  for(let i=aiNextRoundQueue.length-1;i>=0;i--)if(aiNextRoundQueue[i].room===room)aiNextRoundQueue.splice(i,1);
 }
 function takeAiWaitingPlayer(excludeUid,matchMode){
@@ -76,7 +77,7 @@ function leaveAiWaitingPlayer(entry,message){
 }
 async function startNextHumanRound(a,b,oldRooms=[],matchMode='quickmatch'){
  let c;do{c=code()}while(rooms.has(c));
- const room={code:c,players:[a,b],watchers:[],deck:[],turn:null,phase:'waiting',result:null,created:Date.now(),matchMode,aiFallback:false,seriesId:matchMode==='series'?crypto.randomUUID():null,series:matchMode==='series'?createSeries([a.uid,b.uid]):null};
+ const room={code:c,players:[a,b],watchers:[],deck:[],turn:null,phase:'waiting',result:null,created:Date.now(),matchMode,aiFallback:false};
  rooms.set(c,room);
  const started=await startMatch(room,a,b);
  if(!started){rooms.delete(c);return false;}
@@ -130,7 +131,7 @@ function finishRoomAfterRoundExit(room,reason='The match has ended.'){
  }
 }
 function scheduleNextRound(room){
- if(!room||(room.aiFallback&&room.matchMode!=='series')||room.nextRoundTimer||room.series?.complete)return;
+ if(!room||room.aiFallback||room.nextRoundTimer)return;
  const delay=delayUntil(room.nextRoundAt);
  room.nextRoundTimer=setTimeout(async()=>{
   room.nextRoundTimer=null;
@@ -150,13 +151,17 @@ function scheduleNextRound(room){
   const started=await startMatch(room,room.players[0],room.players[1]);
   room.nextRoundStarting=false;
   if(!started){
-   finishRoomAfterRoundExit(room,'The next round could not be started. Check your chip balance and reconnect.');
+   room.phase='paused';
+   room.turn=null;
+   room.nextRoundAt=null;
+   room.lastAction={text:room.startFailureMessage||'The next hand could not start. Your table is still open.',at:Date.now()};
+   broadcast(room);
    return;
   }
  },delay);
 }
 function scheduleAiNextRound(room){
- if(!room?.aiFallback||room.matchMode==='series'||room.aiTransitionScheduled)return;
+ if(!room?.aiFallback||room.aiTransitionScheduled)return;
  room.aiTransitionScheduled=true;
  const delay=delayUntil(room.nextRoundAt);
  room.aiTransitionTimer=setTimeout(async()=>{
@@ -172,9 +177,9 @@ function scheduleAiNextRound(room){
    return;
   }
   if(Number(player.ws.user?.bankroll||0)<150){
-   player.ws.roomCode=null;
-   send(player.ws,'error',{message:'You need at least 150 chips to enter the next match.'});
-   finishRoomAfterRoundExit(room,'Not enough chips for the next match.');
+   room.phase='paused';room.turn=null;room.nextRoundAt=null;
+   room.lastAction={text:'You need at least 150 chips to start the next hand. The table is still open.',at:Date.now()};
+   broadcast(room);
    return;
   }
   room.phase='awaiting_human';
@@ -184,7 +189,31 @@ function scheduleAiNextRound(room){
   broadcast(room);
   aiNextRoundQueue.push({room,player});
   await pairAiWaitingPlayers();
+  if(rooms.get(room.code)===room&&room.phase==='awaiting_human'&&shouldResumeAiFallback(room.phase,aiNextRoundQueue.some(entry=>entry.room===room))){
+   room.aiFallbackRetryTimer=setTimeout(()=>resumeAiFallback(room,player),AI_FALLBACK_RETRY_MS);
+  }
  },delay);
+}
+async function resumeAiFallback(room,player){
+ if(!room||rooms.get(room.code)!==room||room.phase!=='awaiting_human')return;
+ if(aiPairingBusy){room.aiFallbackRetryTimer=setTimeout(()=>resumeAiFallback(room,player),500);return;}
+ if(!aiNextRoundQueue.some(entry=>entry.room===room))return;
+ const waiting=takeAiWaitingPlayer(player.uid);
+ if(waiting){
+  const started=await startNextHumanRound(waiting.player,player,[room,waiting.room],'quickmatch');
+  if(started)return;
+  aiNextRoundQueue.unshift(waiting);
+ }
+ if(!aiNextRoundQueue.some(entry=>entry.room===room)||rooms.get(room.code)!==room)return;
+ removeAiWaitingRoom(room);
+ rooms.delete(room.code);
+ const bot={uid:'bot-'+crypto.randomBytes(8).toString('hex'),name:'Dealer AI',ws:null,bot:true,cards:[],held:false};
+ if(await newRoom(player,bot,{matchMode:'quickmatch',aiFallback:true}))return;
+ // A transient start failure must not send the player to the lobby.
+ rooms.set(room.code,room);
+ player.ws.roomCode=room.code;
+ room.phase='paused';room.turn=null;room.lastAction={text:room.startFailureMessage||'The next match could not start. Your table is still open.',at:Date.now()};
+ broadcast(room);
 }
 function userHasGameActivity(uid){
  const id=String(uid);
@@ -200,6 +229,7 @@ function cancelPendingDemoReward(uid,message='Rewards are only available in the 
  return true;
 }
 async function startMatch(r,a,b){
+ r.startFailureMessage=null;
  for(const p of [a,b])if(!p.bot)cancelPendingDemoReward(p.uid,'Reward cancelled because a duel is starting. Rewards are only available outside games.');
  const db=await pool.connect();
  try{
@@ -224,6 +254,7 @@ async function startMatch(r,a,b){
   return true;
  }catch(e){
   try{await db.query('ROLLBACK')}catch{}
+  r.startFailureMessage=e.message||'Unable to start match.';
   if(e.code!=='NEXT_ROUND_CANCELLED'){
    send(a.ws,'error',{message:e.message||'Unable to start match.'});
    send(b.ws,'error',{message:e.message||'Unable to start match.'});
@@ -234,7 +265,7 @@ async function startMatch(r,a,b){
 async function newRoom(a,b,options={}){
  let c;do{c=code()}while(rooms.has(c));
  const matchMode=options.matchMode||'standard';
- const r={code:c,players:[a,b],watchers:[],deck:[],turn:null,phase:'waiting',result:null,created:Date.now(),matchMode,aiFallback:!!options.aiFallback,seriesId:matchMode==='series'?crypto.randomUUID():null,series:matchMode==='series'?createSeries([a.uid,b.uid]):null};
+ const r={code:c,players:[a,b],watchers:[],deck:[],turn:null,phase:'waiting',result:null,created:Date.now(),matchMode,aiFallback:!!options.aiFallback};
  rooms.set(c,r);
  if(!(await startMatch(r,a,b))){rooms.delete(c);return false}
  return true;
@@ -279,7 +310,7 @@ function findRoom(ws){
 function attachRoom(ws){const r=[...rooms.values()].find(x=>x.players.some(p=>p.uid===String(ws.user.id)));if(!r)return;const p=r.players.find(x=>x.uid===String(ws.user.id));if(p.ws&&p.ws!==ws)p.ws.roomCode=null;if(p.disconnectTimer){clearTimeout(p.disconnectTimer);p.disconnectTimer=null;}p.disconnectedAt=null;p.ws=ws;p.name=ws.user.username;ws.roomCode=r.code;broadcast(r)}
 function scheduleDisconnectForfeit(room,player,delay=DISCONNECT_GRACE_MS){if(player.disconnectTimer)clearTimeout(player.disconnectTimer);player.disconnectTimer=setTimeout(async()=>{player.disconnectTimer=null;if(rooms.get(room.code)!==room||room.phase!=='play'||player.ws||!disconnectExpired(player.disconnectedAt))return;if(room.actionBusy){scheduleDisconnectForfeit(room,player,500);return;}const opponent=room.players.find(p=>p.uid!==player.uid);if(!opponent)return;try{await settle(room,opponent.uid,player.name+' disconnected.')}catch(e){console.error('Disconnect settlement failed',e)}},delay)}
 async function settle(r,winner,reason){
- if(r.phase==='settled'||r.phase==='series_complete'||r.settling)return;
+ if(r.phase==='settled'||r.settling)return;
  r.settling=true;r.phase='settling';
  const byUid=new Map(r.players.map(p=>[p.uid,p]));
  const db=await pool.connect();let committed=false;
@@ -295,16 +326,14 @@ async function settle(r,winner,reason){
   }
   const humanIds=r.players.filter(p=>!p.bot).map(p=>p.uid);
   const q=humanIds.length?await db.query('SELECT id,username,bankroll,wins,losses,draws,net,current_streak,best_streak,biggest_pot,most_cards_win,comeback_wins,is_suspended,suspended_until FROM duel_users WHERE id=ANY($1::bigint[])',[humanIds]):{rows:[]};
-  const playerIds=r.players.map(p=>String(p.uid)),totals=r.players.map(p=>total(p.cards));
+  const totals=r.players.map(p=>total(p.cards));
   const winnerSeat=winner===null?0:r.players.findIndex(p=>p.uid===winner)+1;
   const deltas=r.players.map(p=>winner?(p.uid===winner?Number(r.pot||0)-Number(p.contributed||150):-Number(p.contributed||150)):0);
-  const seriesAfter=r.series?recordSeriesRound(r.series,playerIds,winner):null,seriesView=seriesAfter?seriesResultFor(seriesAfter,playerIds):null;
-  await db.query(`INSERT INTO duel_match_history(match_id,room_code,match_mode,series_id,series_round,series_score,series_winner_seat,player_one_id,player_two_id,player_one_name,player_two_name,player_one_total,player_two_total,winner_seat,pot,delta_one,delta_two,reason) VALUES($1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,[crypto.randomUUID(),r.code,r.matchMode||'quickmatch',r.seriesId||null,r.series?(r.series.rounds+1):null,seriesView?JSON.stringify(seriesView):null,seriesView?.complete?(r.players.findIndex(p=>p.uid===seriesView.winnerId)+1):null,r.players[0].bot?null:r.players[0].uid,r.players[1].bot?null:r.players[1].uid,r.players[0].name,r.players[1].name,totals[0],totals[1],winnerSeat,Number(r.pot||0),deltas[0],deltas[1],reason]);
+  await db.query(`INSERT INTO duel_match_history(match_id,room_code,match_mode,player_one_id,player_two_id,player_one_name,player_two_name,player_one_total,player_two_total,winner_seat,pot,delta_one,delta_two,reason) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,[crypto.randomUUID(),r.code,r.matchMode||'quickmatch',r.players[0].bot?null:r.players[0].uid,r.players[1].bot?null:r.players[1].uid,r.players[0].name,r.players[1].name,totals[0],totals[1],winnerSeat,Number(r.pot||0),deltas[0],deltas[1],reason]);
   await db.query('COMMIT');committed=true;
-  if(seriesAfter)r.series=seriesAfter;
-  r.result={winnerId:winner,reason,deltaByUid:Object.fromEntries(r.players.map((p,i)=>[p.uid,deltas[i]])),roundId:r.roundId||1,series:seriesView};
-  r.phase=seriesAfter?.complete?'series_complete':'settled';r.settling=false;r.nextRoundAt=seriesAfter?.complete?null:roundDeadline();broadcast(r);
-  if(r.phase!=='series_complete'){if(r.aiFallback&&r.matchMode!=='series')scheduleAiNextRound(r);else scheduleNextRound(r);}
+  r.result={winnerId:winner,reason,deltaByUid:Object.fromEntries(r.players.map((p,i)=>[p.uid,deltas[i]])),roundId:r.roundId||1};
+  r.phase='settled';r.settling=false;r.nextRoundAt=roundDeadline();broadcast(r);
+  if(r.aiFallback)scheduleAiNextRound(r);else scheduleNextRound(r);
   for(const row of q.rows){const p=byUid.get(String(row.id));if(p.ws){p.ws.user=row;send(p.ws,'profile',{profile:profile(row)})}}
   try{const rows=await leaderboard();for(const p of r.players)if(p.ws){send(p.ws,'leaderboard',{rows});send(p.ws,'history',{rows:await historyFor(p.uid)})}}catch(refreshError){console.error('Post-settlement refresh failed',refreshError)}
  }catch(e){
@@ -318,7 +347,7 @@ async function settle(r,winner,reason){
  }finally{db.release()}
 }
 async function leaderboard(){const q=await pool.query('SELECT username,bankroll,wins,losses,draws,net FROM duel_users ORDER BY bankroll DESC,net DESC LIMIT 20');return q.rows.map(x=>({...x,bankroll:Number(x.bankroll),wins:Number(x.wins),losses:Number(x.losses),draws:Number(x.draws),net:Number(x.net)}))}
-async function historyFor(uid){const q=await pool.query(`SELECT match_id AS id,room_code AS "roomCode",match_mode AS "matchMode",CASE WHEN player_one_id=$1::bigint THEN player_two_name ELSE player_one_name END AS opponent,CASE WHEN winner_seat=0 THEN 'DRAW' WHEN (player_one_id=$1::bigint AND winner_seat=1) OR (player_two_id=$1::bigint AND winner_seat=2) THEN 'WIN' ELSE 'LOSS' END AS outcome,CASE WHEN player_one_id=$1::bigint THEN player_one_total ELSE player_two_total END AS "myTotal",CASE WHEN player_one_id=$1::bigint THEN player_two_total ELSE player_one_total END AS "opponentTotal",CASE WHEN player_one_id=$1::bigint THEN delta_one ELSE delta_two END AS "chipsDelta",pot,created_at AS "createdAt",series_round AS "seriesRound",series_score AS "seriesScore" FROM public.duel_match_history WHERE player_one_id=$1::bigint OR player_two_id=$1::bigint ORDER BY created_at DESC,id DESC LIMIT 12`,[uid]);return q.rows}
+async function historyFor(uid){const q=await pool.query(`SELECT match_id AS id,room_code AS "roomCode",match_mode AS "matchMode",CASE WHEN player_one_id=$1::bigint THEN player_two_name ELSE player_one_name END AS opponent,CASE WHEN winner_seat=0 THEN 'DRAW' WHEN (player_one_id=$1::bigint AND winner_seat=1) OR (player_two_id=$1::bigint AND winner_seat=2) THEN 'WIN' ELSE 'LOSS' END AS outcome,CASE WHEN player_one_id=$1::bigint THEN player_one_total ELSE player_two_total END AS "myTotal",CASE WHEN player_one_id=$1::bigint THEN player_two_total ELSE player_one_total END AS "opponentTotal",CASE WHEN player_one_id=$1::bigint THEN delta_one ELSE delta_two END AS "chipsDelta",pot,created_at AS "createdAt" FROM public.duel_match_history WHERE player_one_id=$1::bigint OR player_two_id=$1::bigint ORDER BY created_at DESC,id DESC LIMIT 12`,[uid]);return q.rows}
 async function next(r,uid){if(r.phase!=='play')return;if(r.players.every(x=>x.held)){const totals=r.players.map(p=>total(p.cards)),winner=winnerFromTotals(totals,r.players.map(p=>p.uid));await settle(r,winner,totals[0]===totals[1]?'Both held on '+totals[0]+'.':'Closest to 21 wins.');return}const other=r.players.find(x=>x.uid!==uid);r.turn=other.held?uid:other.uid;broadcast(r);scheduleBotTurn(r)}
 async function action(ws,msg){
  const r=findRoom(ws);
@@ -455,21 +484,29 @@ async function handle(ws,m){
   if(!(await startMatch(r,r.players[0],p))){r.players.pop();ws.roomCode=null;broadcast(r)}
   return
  }
- if(m.type==='quickmatch'||m.type==='quickseries'){
-  const matchMode=m.type==='quickseries'?'series':'quickmatch';cancelPendingDemoReward(uid,'Reward cancelled because you started matchmaking. Rewards are only available in the lobby.');
-  if(findRoom(ws))return send(ws,'error',{message:'Leave your current room first.'});if(Number(ws.user.bankroll)<150)return send(ws,'error',{message:'You need at least 150 chips for the entry and opening cards.'});
-  const old=queue.findIndex(x=>x.uid===uid);if(old>=0)return send(ws,'error',{message:'Already searching.'});const p={uid,name:ws.user.username,ws,cards:[],held:false,matchMode};
-  const opponent=queue.find(x=>x.matchMode===matchMode&&x.ws.readyState===WebSocket.OPEN&&String(x.uid)!==uid);
-  if(opponent){removeQueue(opponent.uid);await newRoom(opponent,p,{matchMode})}else{
-   const waitingHuman=aiPairingBusy?null:takeAiWaitingPlayer(uid,matchMode);
-   if(waitingHuman){const started=await startNextHumanRound(waitingHuman.player,p,[waitingHuman.room],matchMode);if(!started)aiNextRoundQueue.unshift(waitingHuman);return;}
-   const entry={...p};queue.push(entry);send(ws,'error',{message:matchMode==='series'?'Searching for a series opponent… AI will join if nobody is available.':'Searching for an opponent… AI opponent will join if nobody is available.'});
-   entry.timer=setTimeout(async()=>{if(!queue.includes(entry))return;removeQueue(uid);if(ws.readyState!==WebSocket.OPEN||findRoom(ws))return;
-    const waiting=aiPairingBusy?null:takeAiWaitingPlayer(uid,matchMode);
-    if(waiting){const started=await startNextHumanRound(waiting.player,entry,[waiting.room],matchMode);if(!started)aiNextRoundQueue.unshift(waiting);return;}
-    const bot={uid:'bot-'+crypto.randomBytes(8).toString('hex'),name:'Dealer AI',ws:null,bot:true,cards:[],held:false};await newRoom(entry,bot,{matchMode,aiFallback:true});
+ if(m.type==='quickmatch'){
+  cancelPendingDemoReward(uid,'Reward cancelled because you started matchmaking. Rewards are only available in the lobby.');
+  if(findRoom(ws))return send(ws,'error',{message:'Leave your current room first.'});
+  if(Number(ws.user.bankroll)<150)return send(ws,'error',{message:'You need at least 150 chips for the entry and opening cards.'});
+  const old=queue.findIndex(x=>x.uid===uid);if(old>=0)return send(ws,'error',{message:'Already searching.'});
+  const p={uid,name:ws.user.username,ws,cards:[],held:false,matchMode:'quickmatch'};
+  const opponent=queue.find(x=>x.matchMode==='quickmatch'&&x.ws.readyState===WebSocket.OPEN&&String(x.uid)!==uid);
+  if(opponent){removeQueue(opponent.uid);await newRoom(opponent,p,{matchMode:'quickmatch'});}
+  else{
+   const waitingHuman=aiPairingBusy?null:takeAiWaitingPlayer(uid,'quickmatch');
+   if(waitingHuman){const started=await startNextHumanRound(waitingHuman.player,p,[waitingHuman.room],'quickmatch');if(!started)aiNextRoundQueue.unshift(waitingHuman);return;}
+   const entry={...p};queue.push(entry);
+   send(ws,'error',{message:'Searching for an opponent… AI will join if nobody is available.'});
+   entry.timer=setTimeout(async()=>{
+    if(!queue.includes(entry))return;removeQueue(uid);
+    if(ws.readyState!==WebSocket.OPEN||findRoom(ws))return;
+    const waiting=aiPairingBusy?null:takeAiWaitingPlayer(uid,'quickmatch');
+    if(waiting){const started=await startNextHumanRound(waiting.player,entry,[waiting.room],'quickmatch');if(!started)aiNextRoundQueue.unshift(waiting);return;}
+    const bot={uid:'bot-'+crypto.randomBytes(8).toString('hex'),name:'Dealer AI',ws:null,bot:true,cards:[],held:false};
+    await newRoom(entry,bot,{matchMode:'quickmatch',aiFallback:true});
    },1200);
-  }return
+  }
+  return
  }
  if(m.type==='action'){await action(ws,m);return}
  if(m.type==='leave'){if(ws.spectating){const watched=rooms.get(ws.spectating);if(watched?.watchers)watched.watchers=watched.watchers.filter(x=>x!==ws);ws.spectating=null;send(ws,'left');return}await leave(ws);return}
