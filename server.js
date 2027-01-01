@@ -42,7 +42,7 @@ async function getUser(token){if(typeof token!=='string'||token.length!==64)retu
 async function adsFor(uid){const q=await pool.query("SELECT COUNT(*) n FROM duel_ad_rewards WHERE user_id=$1 AND created_at>NOW()-INTERVAL '24 hours'",[uid]);return{daily:5,left:Math.max(0,5-Number(q.rows[0].n)),chips:300}}
 function sendProfile(ws){send(ws,'profile',{profile:profile(ws.user)})}
 function publicRoom(r){
- return {code:r.code,phase:r.phase,pot:r.pot||0,currentUserId:r.turn,lastAction:r.lastAction||null,aiFallback:!!r.aiFallback,aiSeatOffered:!!r.aiSeatOffered,matchMode:r.matchMode||'quickmatch',nextRoundAt:r.nextRoundAt||null,players:(r.phase==='awaiting_human'?r.players.filter(p=>!p.bot):r.players).map(p=>({userId:p.uid,name:p.name,online:!!p.bot||!!p.ws,isBot:!!p.bot,cards:p.cards,total:total(p.cards),held:p.held,leaveAfterRound:!!p.leaveAfterRound})),result:r.result||null,lastEmote:r.lastEmote||null};
+ return {code:r.code,phase:r.phase,pot:r.pot||0,currentUserId:r.turn,lastAction:r.lastAction||null,aiFallback:!!r.aiFallback,aiSeatOffered:!!r.aiSeatOffered,matchMode:r.matchMode||'quickmatch',nextRoundAt:r.nextRoundAt||null,players:(r.phase==='awaiting_human'&&!r.aiFallback?r.players.filter(p=>!p.bot):r.players).map(p=>({userId:p.uid,name:p.name,online:!!p.bot||!!p.ws,isBot:!!p.bot,cards:p.cards,total:total(p.cards),held:p.held,leaveAfterRound:!!p.leaveAfterRound})),result:r.result||null,lastEmote:r.lastEmote||null};
 }
 function broadcast(r){for(const p of r.players)send(p.ws,'room',{room:publicRoom(r)});for(const ws of (r.watchers||[]))send(ws,'room',{room:publicRoom(r),spectating:true})}
 function code(){return crypto.randomBytes(3).toString('hex').toUpperCase().slice(0,5)}
@@ -54,6 +54,7 @@ function dropQuickmatchTicket(uid){
  if(ticket.timer)clearTimeout(ticket.timer);
  quickmatchTickets.delete(id);
  removeQueue(id);
+ for(const waiting of quickmatchTickets.values())if(waiting.ready&&waiting.room&&rooms.get(waiting.room.code)===waiting.room&&waiting.room.phase==='awaiting_human'&&!hasOtherQuickmatchTicket(waiting.uid))scheduleQuickmatchFallback(waiting);
  return ticket;
 }
 function findReadyQuickmatchTicket(excludeUid){
@@ -346,7 +347,8 @@ function scheduleAiNextRound(room){
    await pairReadyQuickmatchTickets();
    if(rooms.get(room.code)!==room||quickmatchTickets.get(String(player.uid))!==ticket)return;
    if(shouldPauseAiForHumanMatch(true,hasOtherQuickmatchTicket(player.uid))){
-    room.players=[player];room.phase='awaiting_human';room.turn=null;room.nextRoundAt=null;room.aiSeatOffered=true;
+    const retainedBot=room.players.find(p=>p.bot)||{uid:'bot-'+crypto.randomBytes(8).toString('hex'),name:'Dealer AI',ws:null,bot:true,cards:[],held:false};
+    room.players=[player,retainedBot];room.phase='awaiting_human';room.turn=null;room.nextRoundAt=null;room.aiSeatOffered=true;
     room.lastAction={text:'Searching for another human opponent…',at:Date.now()};
     broadcast(room);
     return;
