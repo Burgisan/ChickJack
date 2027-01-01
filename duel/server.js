@@ -73,7 +73,7 @@ async function action(ws,msg){
   await next(r,p.uid);
  }else if(msg.action==='hold'){p.held=true;next(r,p.uid)}else throw Error('Unknown action');
 }
-async function leave(ws){const r=findRoom(ws);if(!r)return;const p=r.players.find(x=>x.uid===String(ws.user.id));if(r.phase==='play')await settle(r,r.players.find(x=>x.uid!==p.uid).uid,p.name+' left the duel.');else{rooms.delete(r.code);p.ws=null}}
+async function leave(ws){const r=findRoom(ws);if(!r)return;const p=r.players.find(x=>x.uid===String(ws.user.id));if(r.phase==='play')await settle(r,r.players.find(x=>x.uid!==p.uid).uid,p.name+' left the duel.');else{rooms.delete(r.code);p.ws=null}ws.roomCode=null}
 async function handle(ws,m){
  if(!m||typeof m.type!=='string')return;
  if(m.type==='register'||m.type==='login'){
