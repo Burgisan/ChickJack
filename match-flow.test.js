@@ -26,7 +26,7 @@ test('AI fallback remains queued while waiting and can resume without returning 
  assert.equal(shouldResumeAiFallback('awaiting_human',true),true);
  assert.equal(shouldResumeAiFallback('awaiting_human',false),false);
  assert.equal(shouldResumeAiFallback('play',true),false);
- assert.equal(AI_FALLBACK_RETRY_MS,7000);
+ assert.equal(AI_FALLBACK_RETRY_MS,2000);
 });
 
 test('an underfunded player leaves matchmaking while a funded opponent is requeued',()=>{
