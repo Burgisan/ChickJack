@@ -10,7 +10,7 @@ function connect(){
 }
 function send(type,data={}){if(socket&&socket.readyState===1)socket.send(JSON.stringify({type,...data}));}
 function clearLeaveAck(){if(leaveAckTimer){clearTimeout(leaveAckTimer);leaveAckTimer=null}}
-function leaveButtonLabel(){return spectating?'Leave spectator view':(room?.phase==='waiting'||(room?.players?.length||0)<2?'Leave room':'Leave table')}
+function leaveButtonLabel(){return spectating?'Leave spectator view':(room?.phase==='waiting'||(room?.players?.length||0)<2?'Leave room':room?.phase==='play'?'Leave after round':'Leave table')}
 function armLeaveAck(){
  clearLeaveAck();
  leaveAckTimer=setTimeout(()=>{
@@ -28,8 +28,9 @@ function sendLeaveNow(){
 function requestLeaveRoom(){
  if(leaveRequestActive)return;
  leaveRequestActive=true;
- const b=$('leaveBtn');if(b){b.disabled=true;b.textContent='Leaving…'}
- const status=$('roomNotice');if(status)status.textContent='Leaving table…';
+ const deferred=room?.phase==='play'||room?.phase==='settling';
+ const b=$('leaveBtn');if(b){b.disabled=true;b.textContent=deferred?'Leaving after round…':'Leaving…'}
+ const status=$('roomNotice');if(status)status.textContent=deferred?'You’ll leave after this round finishes.':'Leaving table…';
  if(socket&&socket.readyState===WebSocket.OPEN)sendLeaveNow();
  else{pendingLeaveRequest=true;notice('Reconnecting to leave the table…');armLeaveAck()}
 }
@@ -48,9 +49,9 @@ function handle(m){
  if(m.type==='demo_ad_complete'){rewardRequestPending=false;if(rewardAckTimer){clearTimeout(rewardAckTimer);rewardAckTimer=null}closeDemoAd();refreshAdControl();notice('Demo reward: +300 chips');return}
  
  if(m.type==='leaderboard'){paintLeaderboard(m.rows||[]);return}
- if(m.type==='room'){room=m.room;spectating=!!m.spectating;gameEntryPending=false;if(rewardRequestPending)cancelLocalRewardForGame();refreshAdControl();renderRoom();return}
+ if(m.type==='room'){room=m.room;spectating=!!m.spectating;const self=room.players?.find(p=>String(p.userId)===String(profile?.id));if(self?.leaveAfterRound)leaveRequestActive=true;gameEntryPending=false;if(rewardRequestPending)cancelLocalRewardForGame();refreshAdControl();renderRoom();return}
  if(m.type==='emote'){if(m.emote&&m.emote.id!==lastEmoteId){lastEmoteId=m.emote.id;showEmote(m.emote)}return}
- if(m.type==='leaving'){leaveRequestActive=true;const status=$('roomNotice');if(status)status.textContent=m.message||'Leaving table…';const button=$('leaveBtn');if(button){button.disabled=true;button.textContent='Leaving…'}armLeaveAck();return}
+ if(m.type==='leaving'){clearLeaveAck();leaveRequestActive=true;pendingLeaveRequest=false;const deferred=!!m.deferred;const status=$('roomNotice');if(status)status.textContent=m.message||'Leaving table…';const button=$('leaveBtn');if(button){button.disabled=true;button.textContent=deferred?'Leaving after round…':'Leaving…'}if(!deferred)armLeaveAck();return}
  if(m.type==='left'){clearLeaveAck();leaveRequestActive=false;pendingLeaveRequest=false;room=null;spectating=false;gameEntryPending=false;refreshAdControl();location.reload();return}
  if(m.type==='tables'){return}
  if(m.type==='reward_error'){rewardRequestPending=false;if(rewardAckTimer){clearTimeout(rewardAckTimer);rewardAckTimer=null}closeDemoAd();adMetaText=m.message||'Reward could not be completed. Please try again.';refreshAdControl();notice(m.message||'Reward could not be completed. Please try again.');return}
@@ -105,7 +106,7 @@ function renderRoom(){
  const r=room;let me=r.players.find(p=>p.userId===profile?.id);let opp=r.players.find(p=>p.userId!==profile?.id);if(spectating&&!me){me=r.players[0];opp=r.players[1]}
  $('tableStatus').innerHTML='<span class="dot"></span>'+escapeHtml(r.phase.toUpperCase());
  if(!me&& !spectating)return;
- const player=(p,right)=>'<div class="player '+(right?'right':'')+'"><div class="playername">'+escapeHtml(p.name)+(p.userId===profile?.id?' · YOU':'')+'</div><div class="playerstatus">'+(p.isBot?'AI · BASIC STRATEGY':(p.online?'CONNECTED':'RECONNECTING'))+(p.userId===r.currentUserId?' · YOUR MOVE':'')+'</div><div class="scoreline"><span class="score '+(p.total>21?'over':'')+'">'+p.total+'</span><span class="target">/ 21</span></div><div class="cardrow">'+p.cards.map(cardHTML).join('')+'</div></div>';
+ const player=(p,right)=>{const winner=r.phase==='settled'&&r.result?.winnerId===p.userId;return '<div class="player '+(right?'right':'')+(winner?' winner':'')+'"><div class="playername">'+escapeHtml(p.name)+(p.userId===profile?.id?' · YOU':'')+(winner?'<span class="winner-mark">✦ WINNER</span>':'')+'</div><div class="playerstatus">'+(p.leaveAfterRound?'LEAVING AFTER ROUND':p.isBot?'AI · BASIC STRATEGY':(p.online?'CONNECTED':'RECONNECTING'))+(p.userId===r.currentUserId?' · YOUR MOVE':'')+'</div><div class="scoreline"><span class="score '+(p.total>21?'over':'')+'">'+p.total+'</span><span class="target">/ 21</span></div><div class="cardrow">'+p.cards.map(cardHTML).join('')+'</div></div>'};
  const waiting=(r.players.length<2||r.phase==='waiting')&&r.phase!=='awaiting_human';
  let body='<div class="versus">'+player(me,false)+'<div class="vs">VS</div>'+(opp?player(opp,true):'<div class="player right"><div class="playername">Waiting for opponent</div><div class="playerstatus">ROOM '+r.code+'</div><div class="scoreline"><span class="score">—</span></div><div class="cardrow"></div></div>')+'</div>';
  let title='',sub='',controls='';
@@ -113,14 +114,14 @@ function renderRoom(){
  if(waiting){title='Your table is ready';sub='Invite code: '+r.code+' · Share it to bring in an opponent.';controls='<button type="button" class="btn table-utility" id="copyCode">Copy invite code · '+r.code+'</button><button type="button" class="btn table-exit" id="leaveBtn">Leave room</button>'}
  else if(r.phase==='play'){const mine=r.currentUserId===profile.id;title=mine?'Your move':'Opponent is thinking';sub=mine?'Draw another card (+100 chips to the pot) or hold.':(opp?.isBot?'Dealer AI is playing by the book.':'Waiting for '+escapeHtml(opp?.name||'opponent')+'.');controls=(mine?'<button class="btn primary draw table-primary" id="drawBtn">＋ Draw · 100 chips</button><button class="btn subtle hold table-secondary" id="holdBtn">Hold</button>':'<button class="btn table-wait" disabled>Waiting for opponent…</button>')+'<button class="btn table-exit" id="leaveBtn">Leave table</button>'}
  else if(r.phase==='awaiting_human'){title='AI has left the table';sub='Your next Find Match round will be against another player. You’ll be seated automatically when one is available.';controls='<button type="button" class="btn table-exit" id="leaveBtn">Leave matchmaking</button>'}
- else if(r.phase==='settled'){title=r.result?.winnerId===profile.id?'You win the duel':r.result?.winnerId?'You lost this duel':'It’s a draw';sub=(r.result?.reason||'Match settled')+' · '+((r.result?.deltaByUid?.[profile.id]||0)>0?'+':'')+money(r.result?.deltaByUid?.[profile.id]||0)+' chips';controls=r.aiFallback?'<button type="button" class="btn table-exit" id="leaveBtn">Leave matchmaking</button>':'<button type="button" class="btn primary" id="rematchBtn">Play again</button><button type="button" class="btn table-exit" id="leaveBtn">Leave table</button>'}
+ else if(r.phase==='settled'){title=r.result?.winnerId===profile.id?'You win the duel':r.result?.winnerId?'You lost this duel':'It’s a draw';const leaving=!!me.leaveAfterRound||!!opp?.leaveAfterRound;sub=(r.result?.reason||'Match settled')+' · '+((r.result?.deltaByUid?.[profile.id]||0)>0?'+':'')+money(r.result?.deltaByUid?.[profile.id]||0)+' chips · '+(leaving?'This table will close after the result.':r.aiFallback?'Human matchmaking resumes shortly.':'Next round starts automatically in about 2 seconds.');controls='<button type="button" class="btn table-exit" id="leaveBtn">'+(r.aiFallback?'Leave matchmaking':'Leave table')+'</button>'}
  else {title='Match lobby';sub='Waiting for the duel to begin.';controls=''}
  $('arena').innerHTML='<div class="emote-stage" id="emoteStage" aria-live="polite"></div>'+body+'<div class="potline" data-pot="'+(r.pot||0)+'">POT · '+money(r.pot||0)+' CHIPS</div><div class="centerstatus"><div class="turntitle">'+title+'</div><div class="turnsub">'+sub+'</div>'+(r.lastAction?'<div class="last-action">LAST ACTION · '+escapeHtml(r.lastAction.text)+'</div>':'')+'</div><div class="controls">'+controls+'</div>'+(spectating?'':'<div class="notice" id="roomNotice"></div>')+(spectating?'':emoteMarkup());
  const potEl=document.querySelector('.potline');if(potEl&&lastPot!==null&&(r.pot||0)>lastPot){potEl.classList.add('bump');setTimeout(()=>potEl.classList.remove('bump'),420)}lastPot=r.pot||0;
  if($('drawBtn'))$('drawBtn').onclick=()=>send('action',{action:'draw'});
  if($('holdBtn'))$('holdBtn').onclick=()=>send('action',{action:'hold'});
  if($('copyCode'))$('copyCode').onclick=async()=>{try{await navigator.clipboard.writeText(r.code);notice('Invite code copied.')}catch{notice('Room code: '+r.code)}};
- if($('leaveBtn')){$('leaveBtn').onclick=requestLeaveRoom;if(leaveRequestActive){$('leaveBtn').disabled=true;$('leaveBtn').textContent='Leaving…'}}
+ if($('leaveBtn')){$('leaveBtn').onclick=requestLeaveRoom;if(leaveRequestActive){$('leaveBtn').disabled=true;$('leaveBtn').textContent=(room?.phase==='play'||room?.phase==='settling')?'Leaving after round…':'Leaving…'}}
  if($('rematchBtn'))$('rematchBtn').onclick=()=>send('rematch');
  if($('emoteToggle'))$('emoteToggle').onclick=()=>{emoteOpen=!emoteOpen;const tray=$('emoteTray');tray.classList.toggle('hidden',!emoteOpen)};
  document.querySelectorAll('.emote[data-emoji]').forEach(btn=>btn.onclick=()=>{const id=cryptoId();lastEmoteId=id;showEmote({id,userId:profile.id,emoji:btn.dataset.emoji});send('action',{action:'emote',emoji:btn.dataset.emoji,clientId:id});emoteOpen=false;$('emoteTray').classList.add('hidden')});
