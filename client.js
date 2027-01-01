@@ -10,7 +10,7 @@ function connect(){
 }
 function send(type,data={}){if(socket&&socket.readyState===1)socket.send(JSON.stringify({type,...data}));}
 function handle(m){
- if(m.type==='authenticated'){profile=m.profile;token=m.token||token;if(token)localStorage.setItem('chickjack_token',token);$('authOverlay').classList.add('hidden');updateTop();send('leaderboard');return}
+ if(m.type==='authenticated'){if(room){room=null;location.reload();return}profile=m.profile;token=m.token||token;if(token)localStorage.setItem('chickjack_token',token);$('authOverlay').classList.add('hidden');updateTop();send('leaderboard');return}
  if(m.type==='profile'){profile=m.profile;updateTop();return}
  
  if(m.type==='leaderboard'){paintLeaderboard(m.rows||[]);return}
