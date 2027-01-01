@@ -31,7 +31,7 @@ async function getUser(token){if(typeof token!=='string'||token.length!==64)retu
 async function adsFor(uid){const q=await pool.query("SELECT COUNT(*) n FROM duel_ad_rewards WHERE user_id=$1 AND created_at>NOW()-INTERVAL '24 hours'",[uid]);return{daily:5,left:Math.max(0,5-Number(q.rows[0].n)),chips:100}}
 function sendProfile(ws){send(ws,'profile',{profile:profile(ws.user)})}
 function publicRoom(r){
- return {code:r.code,phase:r.phase,currentUserId:r.turn,players:r.players.map(p=>({userId:p.uid,name:p.name,online:!!p.ws,cards:p.cards,total:total(p.cards),held:p.held})),result:r.result||null};
+ return {code:r.code,phase:r.phase,currentUserId:r.turn,players:r.players.map(p=>({userId:p.uid,name:p.name,online:!!p.ws,cards:p.cards,total:total(p.cards),held:p.held})),result:r.result||null,lastEmote:r.lastEmote||null};
 }
 function broadcast(r){for(const p of r.players)send(p.ws,'room',{room:publicRoom(r)})}
 function code(){return crypto.randomBytes(3).toString('hex').toUpperCase().slice(0,5)}
@@ -101,7 +101,8 @@ async function leaderboard(){const q=await pool.query('SELECT username,bankroll,
 async function next(r,uid){if(r.phase!=='play')return;if(r.players.every(x=>x.held)){const a=total(r.players[0].cards),b=total(r.players[1].cards);await settle(r,a===b?null:a>b?r.players[0].uid:r.players[1].uid,a===b?'Both held on '+a+'.':'Closest to 21 wins.');return}const other=r.players.find(x=>x.uid!==uid);r.turn=other.held?uid:other.uid;broadcast(r)}
 async function action(ws,msg){
  const r=findRoom(ws);if(!r||r.phase!=='play')throw Error('No active duel.');const p=r.players.find(x=>x.uid===String(ws.user.id));
- if(r.turn!==p.uid)throw Error('It is not your turn.');
+ if(msg.action!=='emote'&&r.turn!==p.uid)throw Error('It is not your turn.');
+ if(msg.action==='emote'){const allowed=['😂','😬','😎','😭','🔥','👏','🤯','🫣','💀','🧠'];if(!allowed.includes(msg.emoji))throw Error('Unknown emote.');const now=Date.now();if(p.lastEmoteAt&&now-p.lastEmoteAt<1200)throw Error('Give it a moment before sending another emote.');p.lastEmoteAt=now;r.lastEmote={userId:p.uid,emoji:msg.emoji,id:crypto.randomBytes(5).toString('hex'),at:now};broadcast(r);return}
  if(msg.action==='draw'){
   if(p.held)throw Error('You have already held.');p.cards.push(draw(r));const t=total(p.cards);
   if(t>21){await settle(r,r.players.find(x=>x.uid!==p.uid).uid,p.name+' busts at '+t+'.');return}
