@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: blackj-online
+    name: chickjack
     runtime: node
     plan: free
     buildCommand: npm install

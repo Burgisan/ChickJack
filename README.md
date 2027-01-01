@@ -1,62 +1,34 @@
-# blackJ Online — deployment guide
+# ChickJack Duel
 
-This project adds a server-authoritative, turn-based multiplayer mode to the existing blackJ browser game.
+Independent head-to-head "game of chicken" built as a subproject of this repository. The existing root application is not changed.
 
-## What's included
+## Deploy as a separate Render service
 
-- `index.html` — the existing local game plus an **Online multiplayer** panel.
-- `server.js` — Node.js + WebSocket server. It owns the online shoe, card dealing, turns, legal actions and settlement.
-- PostgreSQL persistence for accounts, bankrolls, wins/losses/pushes and net results.
-- `render.yaml` — free Render web-service blueprint. The database is hosted separately on Neon because Render's free Postgres expires after 30 days.
+Create a new Render Web Service from this repository and use the settings in `render.yaml`. The blueprint uses `rootDir: duel`, so it runs only this application.
 
-Online rooms support 2–6 human players, private five-character room codes, accounts, login, shared dealer, hit, stand, double, split up to four hands, late surrender and a persistent bankroll leaderboard. The dealer stands on all 17s. The online mode is deliberately separate from the existing local AI table: AI seats, insurance, auto-play and local shoe-count settings are not currently available online.
+Set:
+- `DATABASE_URL`: a PostgreSQL connection string (Neon works).
+- `SESSION_SECRET`: a long random secret (Render can generate this).
 
-## 1. Create the persistent database on Neon
+The app listens on `PORT`, serves its UI at `/duel`, WebSocket at `/duel/ws`, and health check at `/health`.
 
-1. Open <https://neon.com/> and create a free project.
-2. Choose a region close to most players.
-3. In the Neon dashboard, open **Connect** and copy the PostgreSQL connection string. It should begin with `postgresql://`.
-4. Keep the connection string private. Do not put it in `index.html` or commit it to GitHub.
+## Rules
 
-The server creates its two tables automatically on first startup. Neon free-tier limits can change; check its current plan details before relying on it for long-term storage.
+Two players alternate turns and may Draw or Hold. Aces count as 1 or 11, face cards as 10. Going over 21 loses immediately; reaching exactly 21 wins immediately. When both players hold, the closest total to 21 wins; equal totals are a draw. The server owns the shuffled six-deck shoe, card draws, turn state, and settlement.
 
-## 2. Put the project on GitHub
+The current match stake is 50 play-chips per player. There is no cash-out or real-money wagering.
 
-1. Create a new repository, for example `blackj-online`.
-2. Extract this project ZIP.
-3. Upload the *contents* of the `blackJ-online` folder to the repository root (so `package.json`, `server.js`, `index.html` and `render.yaml` are at the top level).
-4. Commit the files. Do not upload `.env`, database credentials or passwords.
+## Accounts and chips
 
-## 3. Deploy the server on Render
+Accounts, password hashes, sessions, balances, match stats, and leaderboard are stored in the separate `duel_*` PostgreSQL tables.
 
-1. Open <https://render.com/> and sign up / sign in.
-2. Choose **New → Blueprint** (or create a **Web Service** from your GitHub repository).
-3. Select the `blackj-online` repository. Render detects `render.yaml`.
-4. When prompted, provide `DATABASE_URL`: paste the Neon connection string.
-5. Let Render generate `SESSION_SECRET` automatically. If creating the service manually, add a long random secret (at least 32 random bytes).
-6. Deploy. The first build runs `npm install`, then `npm start`.
-7. Wait for the service to become **Live**. Open its `https://...onrender.com` address.
+## Rewarded ads
 
-The web page and `/ws` WebSocket endpoint are served by the same service. HTTPS pages automatically use secure `wss://` connections.
+The endpoint is intentionally disabled until a real rewarded-ad provider can verify completion server-side. The client must never award chips based on a client-supplied "completed" flag. Configure a provider and signed SSV callback before enabling rewards. The current UI exposes the reward area but cannot award chips.
 
-## 4. Play together
+## Notes
 
-1. Open the Render URL on each player's device.
-2. Each player creates an account (unique username, password at least 8 characters) or logs in.
-3. One player chooses **Create room** and shares the five-character room code.
-4. Other players enter the code and choose **Join room**.
-5. Each player sets a bet. The room host presses **Deal round** once at least two players are seated and everyone has a valid bet.
-6. Players act in turn. The server deals and settles the hand. Bankrolls and statistics are saved in PostgreSQL.
-
-## 5. Free-hosting caveats
-
-- Render's free web service spins down after 15 minutes without inbound traffic. Waking it can take around a minute. The first connection after inactivity may therefore be slow.
-- Free Render services can restart. Active rooms live in server memory and are lost if the service restarts; completed bankrolls and statistics remain in Neon.
-- The Neon database is the persistent store. Do not replace it with a free Render Postgres database for permanent scores: Render documents that its free Postgres instances expire after 30 days.
-- This is a hobby-game deployment, not a production gambling platform. There is no payment system or real-money wagering.
-
-## Security and fairness model
-
-The browser sends only player intent (bet/action). The server owns the shoe, draws, dealer hole card, turn order, bankroll deductions and settlement. It sends the dealer hole card as a hidden placeholder until the dealer reveal. Passwords are bcrypt-hashed; session tokens are stored as HMAC hashes in PostgreSQL. Never expose `DATABASE_URL` or `SESSION_SECRET` to clients.
-
-For a public launch, add email verification / account recovery, rate limiting, moderation, stronger session/device management, automated tests and monitoring. Do not use this hobby deployment to store real-money balances.
+- Private rooms are created with a five-character invite code.
+- Quick match pairs online players in the queue.
+- Lobby and match state are in process memory; a server restart clears active matches but not accounts, balances, or leaderboard.
+- This is a play-chip game, not a gambling service.
