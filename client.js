@@ -19,6 +19,7 @@ function handle(m){
  if(m.type==='leaderboard'){paintLeaderboard(m.rows||[]);return}
  if(m.type==='room'){room=m.room;spectating=!!m.spectating;renderRoom();return}
  if(m.type==='emote'){if(m.emote&&m.emote.id!==lastEmoteId){lastEmoteId=m.emote.id;showEmote(m.emote)}return}
+ if(m.type==='leaving'){const notice=$('roomNotice');if(notice)notice.textContent=m.message||'Leaving table…';const button=$('leaveBtn');if(button){button.disabled=true;button.textContent='Leaving…'}return}
  if(m.type==='left'){room=null;location.reload();return}
  if(m.type==='tables'){return}
  if(m.type==='error'){notice(m.message);$('authNotice').textContent=m.message;if($('roomNotice'))$('roomNotice').textContent=m.message;return}
