@@ -214,7 +214,7 @@ async function startMatch(r,a,b){
   const reserved=[];
   for(const p of [a,b]){
    if(p.bot){reserved.push(null);continue;}
-   const q=await db.query('UPDATE duel_users SET bankroll=bankroll-150 WHERE id=$1 AND bankroll>=150 RETURNING id,username,bankroll,wins,losses,draws,net',[p.uid]);
+   const q=await db.query('UPDATE duel_users SET bankroll=bankroll-150 WHERE id=$1 AND bankroll>=150 RETURNING id,username,bankroll,wins,losses,draws,net,current_streak,best_streak,biggest_pot,most_cards_win,comeback_wins,is_suspended,suspended_until',[p.uid]);
    if(!q.rows.length)throw Error(p.name+' needs at least 150 chips for the entry and opening cards.');
    reserved.push(q.rows[0]);
   }
@@ -301,7 +301,7 @@ async function settle(r,winner,reason){
    await db.query(`UPDATE duel_users SET bankroll=bankroll+$1,wins=wins+$2,losses=losses+$3,draws=draws+$4,net=net+$5,current_streak=CASE WHEN $2=1 THEN current_streak+1 WHEN $3=1 THEN 0 ELSE current_streak END,best_streak=GREATEST(best_streak,CASE WHEN $2=1 THEN current_streak+1 ELSE current_streak END),biggest_pot=GREATEST(biggest_pot,$7),most_cards_win=GREATEST(most_cards_win,CASE WHEN $2=1 THEN $8 ELSE 0 END),comeback_wins=comeback_wins+CASE WHEN $2=1 AND $9 THEN 1 ELSE 0 END WHERE id=$6`,[payout,won?1:0,(!won&&!drawn)?1:0,drawn?1:0,netDelta,p.uid,won?(r.pot||0):0,Math.max(0,cardsPlayed-1),!!p.wasBehind]);
   }
   const humanIds=r.players.filter(p=>!p.bot).map(p=>p.uid);
-  const q=humanIds.length?await db.query('SELECT id,username,bankroll,wins,losses,draws,net,current_streak,best_streak,biggest_pot,most_cards_win,comeback_wins FROM duel_users WHERE id=ANY($1::bigint[])',[humanIds]):{rows:[]};
+  const q=humanIds.length?await db.query('SELECT id,username,bankroll,wins,losses,draws,net,current_streak,best_streak,biggest_pot,most_cards_win,comeback_wins,is_suspended,suspended_until FROM duel_users WHERE id=ANY($1::bigint[])',[humanIds]):{rows:[]};
   const playerIds=r.players.map(p=>String(p.uid)),totals=r.players.map(p=>total(p.cards));
   const winnerSeat=winner===null?0:r.players.findIndex(p=>p.uid===winner)+1;
   const deltas=r.players.map(p=>winner?(p.uid===winner?Number(r.pot||0)-Number(p.contributed||150):-Number(p.contributed||150)):0);
@@ -358,7 +358,7 @@ async function action(ws,msg){
  try{
   if(msg.action==='draw'){
    if(p.held)throw Error('You have already held.');
-   if(!p.bot){const debit=await pool.query('UPDATE duel_users SET bankroll=bankroll-100 WHERE id=$1 AND bankroll>=100 RETURNING id,username,bankroll,wins,losses,draws,net',[p.uid]);if(!debit.rows.length)throw Error('You need 100 chips to draw. Hold instead.');p.ws.user=debit.rows[0];send(p.ws,'profile',{profile:profile(debit.rows[0])});}
+   if(!p.bot){const debit=await pool.query('UPDATE duel_users SET bankroll=bankroll-100 WHERE id=$1 AND bankroll>=100 RETURNING id,username,bankroll,wins,losses,draws,net,current_streak,best_streak,biggest_pot,most_cards_win,comeback_wins,is_suspended,suspended_until',[p.uid]);if(!debit.rows.length)throw Error('You need 100 chips to draw. Hold instead.');p.ws.user=debit.rows[0];send(p.ws,'profile',{profile:profile(debit.rows[0])});}
    p.contributed=(p.contributed||0)+100;r.pot=(r.pot||0)+100;
    p.cards.push(draw(r));const t=total(p.cards);r.lastAction={userId:p.uid,text:p.name+' drew a card',at:Date.now()};
    const otherNow=r.players.find(x=>x.uid!==p.uid);if(total(otherNow.cards)>total(p.cards))p.wasBehind=true;else if(total(p.cards)>total(otherNow.cards))otherNow.wasBehind=true;
