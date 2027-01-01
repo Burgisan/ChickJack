@@ -17,7 +17,7 @@ const server=http.createServer(app),wss=new WebSocket.Server({server,path:'/duel
 const rooms=new Map(),queue=[],pendingDemoRewards=new Map(),aiNextRoundQueue=[];
 let aiPairingBusy=false;
 const {createShuffledShoe}=require('./shoe');
-const {ROUND_GRACE_MS,DISCONNECT_GRACE_MS,AI_FALLBACK_RETRY_MS,winnerFromTotals,shouldDeferLeave,roundDeadline,delayUntil,disconnectExpired,shouldResumeAiFallback}=require('./match-flow');
+const {ROUND_GRACE_MS,DISCONNECT_GRACE_MS,AI_FALLBACK_RETRY_MS,winnerFromTotals,shouldDeferLeave,roundDeadline,delayUntil,disconnectExpired,shouldResumeAiFallback,lowFundsExitPlan}=require('./match-flow');
 const hash=s=>crypto.createHmac('sha256',SESSION_SECRET).update(s).digest('hex');
 const send=(ws,type,data={})=>{if(ws?.readyState===WebSocket.OPEN)ws.send(JSON.stringify({type,...data}))};
 app.use('/admin',require('./admin')(pool,wss,send));
