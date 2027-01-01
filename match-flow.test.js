@@ -1,7 +1,7 @@
 'use strict';
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const{ROUND_GRACE_MS,DISCONNECT_GRACE_MS,AI_FALLBACK_RETRY_MS,QUICKMATCH_FALLBACK_DELAY_MS,winnerFromTotals,shouldDeferLeave,roundDeadline,delayUntil,disconnectExpired,shouldResumeAiFallback,lowFundsExitPlan,shouldYieldAiSeat}=require('./match-flow');
+const{ROUND_GRACE_MS,DISCONNECT_GRACE_MS,AI_FALLBACK_RETRY_MS,QUICKMATCH_FALLBACK_DELAY_MS,winnerFromTotals,shouldDeferLeave,roundDeadline,delayUntil,disconnectExpired,shouldResumeAiFallback,lowFundsExitPlan,shouldYieldAiSeat,canPairQuickmatchTickets,shouldPauseAiForHumanMatch}=require('./match-flow');
 test('round winner handles both sides and ties',()=>{
  assert.equal(winnerFromTotals([20,18],['a','b']),'a');
  assert.equal(winnerFromTotals([17,21],['a','b']),'b');
@@ -38,6 +38,18 @@ test('both players leave matchmaking when neither can afford the next entry',()=
  assert.deepEqual(plan,{failedUid:'a',remainingUid:'b',requeueRemaining:false});
 });
 
+test('persistent quickmatch tickets pair only distinct ready players',()=>{
+ const readyA={uid:'a',ready:true,pairing:false},readyB={uid:'b',ready:true,pairing:false};
+ assert.equal(canPairQuickmatchTickets(readyA,readyB),true);
+ assert.equal(canPairQuickmatchTickets(readyA,{...readyB,ready:false}),false);
+ assert.equal(canPairQuickmatchTickets(readyA,{...readyB,uid:'a'}),false);
+ assert.equal(canPairQuickmatchTickets(readyA,{...readyB,pairing:true}),false);
+});
+test('AI waits at a safe round boundary when another opted-in player is still finishing a hand',()=>{
+ assert.equal(shouldPauseAiForHumanMatch(true,1),true);
+ assert.equal(shouldPauseAiForHumanMatch(true,0),false);
+ assert.equal(shouldPauseAiForHumanMatch(false,2),false);
+});
 test('dealer AI only yields its seat when a human opponent is ready',()=>{
  assert.equal(shouldYieldAiSeat(0),false);
  assert.equal(shouldYieldAiSeat(1),true);
@@ -45,7 +57,7 @@ test('dealer AI only yields its seat when a human opponent is ready',()=>{
 });
 
 test('matchmaking uses short fallback waits without removing the result reading pause',()=>{
- assert.equal(QUICKMATCH_FALLBACK_DELAY_MS,800);
+ assert.equal(QUICKMATCH_FALLBACK_DELAY_MS,3000);
  assert.equal(AI_FALLBACK_RETRY_MS,2000);
  assert.equal(ROUND_GRACE_MS,2000);
 });
