@@ -11,13 +11,13 @@ app.get('/duel/client.js',(q,s)=>s.sendFile(path.join(__dirname,'client.js')));
 app.get('/duel/config',(_q,s)=>s.json({name:'ChickJack Duel',adMode:process.env.REWARDED_AD_PROVIDER?'verified-provider-required':'disabled-demo-only'}));
 const server=http.createServer(app),wss=new WebSocket.Server({server,path:'/duel/ws',maxPayload:8192});
 const rooms=new Map(),queue=[];
-const suits=['♠','♥','♦','♣'],ranks=['A','2','3','4','5','6','7','8','9','10','J','Q','K'];
+const {createShuffledShoe}=require('./shoe');
 const hash=s=>crypto.createHmac('sha256',SESSION_SECRET).update(s).digest('hex');
 const send=(ws,type,data={})=>{if(ws?.readyState===WebSocket.OPEN)ws.send(JSON.stringify({type,...data}))};
 const safeName=s=>String(s||'').trim();
 const total=cards=>{let n=0,a=0;for(const c of cards){n+=c.r==='A'?11:['J','Q','K'].includes(c.r)?10:Number(c.r);if(c.r==='A')a++}while(n>21&&a){n-=10;a--}return n};
 const profile=u=>({id:String(u.id),username:u.username,bankroll:Number(u.bankroll),wins:Number(u.wins),losses:Number(u.losses),draws:Number(u.draws),net:Number(u.net)});
-function shuffled(){const deck=[];for(let d=0;d<6;d++)for(const s of suits)for(const r of ranks)deck.push({r,s,id:d+'-'+s+'-'+r});for(let i=deck.length-1;i>0;i--){const j=crypto.randomInt(i+1);[deck[i],deck[j]]=[deck[j],deck[i]]}return deck}
+function shuffled(){return createShuffledShoe(6)}
 async function init(){
  const schema=await pool.query(`SELECT
   to_regclass('public.duel_users') AS users,
