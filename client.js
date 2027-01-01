@@ -29,6 +29,7 @@ function escapeHtml(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;',
 function cardHTML(c){if(c.hidden)return '<div class="playingcard back">✦</div>';const red=c.s==='♥'||c.s==='♦';return '<div class="playingcard '+(red?'red':'')+'"><span>'+c.r+'</span><span class="suit">'+c.s+'</span><span class="bottom">'+c.r+'</span></div>'}
 const EMOTES=['😂','😬','😎','😭','🔥','👏','🤯','🫣','💀','🧠'];
 const QUICK=['Bluff','Nervous','Confident','Nice try','Your move','Feeling lucky?','I wouldn’t.'];
+function cryptoId(){return Math.random().toString(36).slice(2)+Date.now().toString(36)}
 function showEmote(e){
  const stage=$('emoteStage');if(!stage)return;
  const node=document.createElement('div');node.className='emote-float '+(e.userId===profile?.id?'mine':'theirs');
@@ -59,8 +60,8 @@ function renderRoom(){
  if($('leaveBtn'))$('leaveBtn').onclick=()=>send('leave');
  if($('rematchBtn'))$('rematchBtn').onclick=()=>send('rematch');
  if($('emoteToggle'))$('emoteToggle').onclick=()=>{emoteOpen=!emoteOpen;const tray=$('emoteTray');tray.classList.toggle('hidden',!emoteOpen)};
- document.querySelectorAll('.emote[data-emoji]').forEach(btn=>btn.onclick=()=>{send('action',{action:'emote',emoji:btn.dataset.emoji});emoteOpen=false;$('emoteTray').classList.add('hidden')});
- document.querySelectorAll('.quick-reaction[data-message]').forEach(btn=>btn.onclick=()=>{send('action',{action:'emote',message:btn.dataset.message});emoteOpen=false;$('emoteTray').classList.add('hidden')});
+ document.querySelectorAll('.emote[data-emoji]').forEach(btn=>btn.onclick=()=>{const id=cryptoId();lastEmoteId=id;showEmote({id,userId:profile.id,emoji:btn.dataset.emoji});send('action',{action:'emote',emoji:btn.dataset.emoji,clientId:id});emoteOpen=false;$('emoteTray').classList.add('hidden')});
+ document.querySelectorAll('.quick-reaction[data-message]').forEach(btn=>btn.onclick=()=>{const id=cryptoId();lastEmoteId=id;showEmote({id,userId:profile.id,message:btn.dataset.message});send('action',{action:'emote',message:btn.dataset.message,clientId:id});emoteOpen=false;$('emoteTray').classList.add('hidden')});
 }
 function showAuth(mode){authMode=mode;$('authOverlay').classList.remove('hidden');$('authTitle').textContent=mode==='login'?'Welcome back':'Create your player';$('authHint').textContent=mode==='login'?'Sign in to enter the arena.':'Choose a handle and secure password.';$('authSubmit').textContent=mode==='login'?'Sign in':'Create account';$('switchText').textContent=mode==='login'?'New here?':'Already have an account?';$('switchAuth').textContent=mode==='login'?'Create account':'Sign in';$('adultRow').style.display=mode==='register'?'block':'none';$('termsRow').style.display=mode==='register'?'block':'none';$('termsCheck').checked=false;$('authNotice').textContent='';$('password').autocomplete=mode==='login'?'current-password':'new-password'}
 $('accountBtn').onclick=()=>profile?(()=>{if(confirm('Sign out of ChickJack?')){token='';profile=null;localStorage.removeItem('chickjack_token');updateTop();}})():showAuth('login');
