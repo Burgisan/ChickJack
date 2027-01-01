@@ -10,24 +10,39 @@ function connect(){
 }
 function send(type,data={}){if(socket&&socket.readyState===1)socket.send(JSON.stringify({type,...data}));}
 function handle(m){
- if(m.type==='authenticated'){if(room){room=null;location.reload();return}profile=m.profile;token=m.token||token;if(token)localStorage.setItem('chickjack_token',token);$('authOverlay').classList.add('hidden');updateTop();send('leaderboard');send('ads');return}
+ if(m.type==='authenticated'){if(room){room=null;location.reload();return}profile=m.profile;token=m.token||token;if(token)localStorage.setItem('chickjack_token',token);$('authOverlay').classList.add('hidden');updateTop();refreshAdControl();send('leaderboard');send('ads');return}
  if(m.type==='profile'){profile=m.profile;updateTop();send('ads');return}
- if(m.type==='ads'){const el=$('adRewardMeta');if(el)el.textContent=m.left+' of '+m.daily+' daily demo rewards available · 300 chips';return}
- if(m.type==='demo_ad_started'){rewardRequestPending=true;if(rewardAckTimer){clearTimeout(rewardAckTimer);rewardAckTimer=null}const b=$('watchAdBtn');if(b){b.disabled=true;b.textContent='Reward processing…'}return}
- if(m.type==='demo_ad_complete'){rewardRequestPending=false;if(rewardAckTimer){clearTimeout(rewardAckTimer);rewardAckTimer=null}closeDemoAd();const b=$('watchAdBtn');if(b){b.disabled=false;b.textContent='▶ Watch ad · +300'}notice('Demo reward: +300 chips');return}
+ if(m.type==='ads'){adMetaText=m.left+' of '+m.daily+' daily demo rewards available · 300 chips';refreshAdControl();return}
+ if(m.type==='demo_ad_started'){rewardRequestPending=true;if(rewardAckTimer){clearTimeout(rewardAckTimer);rewardAckTimer=null}refreshAdControl();return}
+ if(m.type==='demo_ad_complete'){rewardRequestPending=false;if(rewardAckTimer){clearTimeout(rewardAckTimer);rewardAckTimer=null}closeDemoAd();refreshAdControl();notice('Demo reward: +300 chips');return}
  
  if(m.type==='leaderboard'){paintLeaderboard(m.rows||[]);return}
- if(m.type==='room'){room=m.room;spectating=!!m.spectating;renderRoom();return}
+ if(m.type==='room'){room=m.room;spectating=!!m.spectating;gameEntryPending=false;if(rewardRequestPending)cancelLocalRewardForGame();refreshAdControl();renderRoom();return}
  if(m.type==='emote'){if(m.emote&&m.emote.id!==lastEmoteId){lastEmoteId=m.emote.id;showEmote(m.emote)}return}
  if(m.type==='leaving'){const notice=$('roomNotice');if(notice)notice.textContent=m.message||'Leaving table…';const button=$('leaveBtn');if(button){button.disabled=true;button.textContent='Leaving…'}return}
- if(m.type==='left'){room=null;location.reload();return}
+ if(m.type==='left'){room=null;spectating=false;gameEntryPending=false;refreshAdControl();location.reload();return}
  if(m.type==='tables'){return}
- if(m.type==='reward_error'){rewardRequestPending=false;if(rewardAckTimer){clearTimeout(rewardAckTimer);rewardAckTimer=null}closeDemoAd();const b=$('watchAdBtn');if(b){b.disabled=false;b.textContent='▶ Watch ad · +300'}const meta=$('adRewardMeta');if(meta)meta.textContent=m.message||'Reward could not be completed. Please try again.';notice(m.message||'Reward could not be completed. Please try again.');return}
- if(m.type==='error'){notice(m.message);$('authNotice').textContent=m.message;if($('roomNotice'))$('roomNotice').textContent=m.message;return}
+ if(m.type==='reward_error'){rewardRequestPending=false;if(rewardAckTimer){clearTimeout(rewardAckTimer);rewardAckTimer=null}closeDemoAd();adMetaText=m.message||'Reward could not be completed. Please try again.';refreshAdControl();notice(m.message||'Reward could not be completed. Please try again.');return}
+ if(m.type==='error'){if(gameEntryPending&&!String(m.message||'').startsWith('Searching for an opponent'))gameEntryPending=false;refreshAdControl();notice(m.message);$('authNotice').textContent=m.message;if($('roomNotice'))$('roomNotice').textContent=m.message;return}
  
 }
 function notice(t){const el=$('homeNotice');if(el)el.textContent=t;const roomEl=$('roomNotice');if(roomEl)roomEl.textContent=t}
 let demoAdTimer=null,rewardRequestPending=false,rewardAckTimer=null;
+let gameEntryPending=false,adMetaText='5-second demo placeholder · no real ad is currently served.';
+function refreshAdControl(){
+ const b=$('watchAdBtn'),meta=$('adRewardMeta');if(!b)return;
+ const blocked=!!(room||spectating||gameEntryPending);
+ b.disabled=blocked||rewardRequestPending;
+ b.textContent=blocked?'Available in lobby':rewardRequestPending?'Demo running…':'▶ Watch ad · +300';
+ if(meta)meta.textContent=blocked?'Rewards are available in the lobby only.':rewardRequestPending?'Demo reward in progress…':adMetaText;
+}
+function cancelLocalRewardForGame(){
+ if(!rewardRequestPending&&!demoAdTimer&&!$('demoAdOverlay'))return;
+ rewardRequestPending=false;
+ if(rewardAckTimer){clearTimeout(rewardAckTimer);rewardAckTimer=null}
+ closeDemoAd();
+ refreshAdControl();
+}
 function closeDemoAd(){if(demoAdTimer){clearInterval(demoAdTimer);demoAdTimer=null}const el=$('demoAdOverlay');if(el)el.remove();document.documentElement.style.overflow='';document.body.style.overflow='';}
 function showDemoAd(seconds){
  closeDemoAd();
@@ -84,16 +99,17 @@ $('accountBtn').onclick=()=>profile?(()=>{if(confirm('Sign out of ChickJack?')){
 $('authCancel').onclick=()=>$('authOverlay').classList.add('hidden');
 $('switchAuth').onclick=()=>showAuth(authMode==='login'?'register':'login');
 $('authForm').onsubmit=e=>{e.preventDefault();send(authMode,{username:$('username').value,password:$('password').value,adult:$('adultCheck').checked,termsAccepted:$('termsCheck').checked})};
-$('quickBtn').onclick=()=>profile?send('quickmatch'):showAuth('login');
-$('createBtn').onclick=()=>profile?send('create'):showAuth('login');
-$('joinBtn').onclick=()=>profile?send('join',{code:$('joinCode').value.trim().toUpperCase()}):showAuth('login');
+$('quickBtn').onclick=()=>{if(!profile)return showAuth('login');gameEntryPending=true;refreshAdControl();send('quickmatch')};
+$('createBtn').onclick=()=>{if(!profile)return showAuth('login');gameEntryPending=true;refreshAdControl();send('create')};
+$('joinBtn').onclick=()=>{if(!profile)return showAuth('login');gameEntryPending=true;refreshAdControl();send('join',{code:$('joinCode').value.trim().toUpperCase()})};
 $('refreshBtn').onclick=()=>{send('profile');send('leaderboard')};
 function requestDemoReward(){
  if(!profile){showAuth('login');return}
+ if(room||spectating||gameEntryPending){refreshAdControl();notice('Rewards are only available in the lobby, outside a game.');return}
  if(rewardRequestPending)return;
  rewardRequestPending=true;
  const b=$('watchAdBtn'),meta=$('adRewardMeta');
- if(b){b.disabled=true;b.textContent='Demo running…'}
+ refreshAdControl();
  if(meta)meta.textContent='5-second demo placeholder · +300 chips';
  showDemoAd(5);
  const started=Date.now();
@@ -104,17 +120,15 @@ function requestDemoReward(){
    if(rewardAckTimer)clearTimeout(rewardAckTimer);
    rewardAckTimer=setTimeout(()=>{
     if(!rewardRequestPending)return;
-    rewardRequestPending=false;closeDemoAd();
-    if(b){b.disabled=false;b.textContent='▶ Watch ad · +300'}
-    if(meta)meta.textContent='Reward service did not respond. Please try again.';
+    rewardRequestPending=false;closeDemoAd();adMetaText='Reward service did not respond. Please try again.';refreshAdControl();
+    if(meta)meta.textContent=adMetaText;
     notice('Reward could not be confirmed. Please try again.');
    },12000);
    return;
   }
   if(Date.now()-started>9000){
-   rewardRequestPending=false;closeDemoAd();
-   if(b){b.disabled=false;b.textContent='▶ Watch ad · +300'}
-   if(meta)meta.textContent='Connection unavailable. Tap to try again.';
+   rewardRequestPending=false;closeDemoAd();adMetaText='Connection unavailable. Tap to try again.';refreshAdControl();
+   if(meta)meta.textContent=adMetaText;
    return;
   }
   setTimeout(attempt,250);
@@ -122,6 +136,6 @@ function requestDemoReward(){
  attempt();
 }
 $('watchAdBtn').onclick=requestDemoReward;
-$('spectateBtn').onclick=()=>{if(!profile)return showAuth('login');const code=prompt('Enter the live table code to spectate:');if(code)send('spectate',{code:code.trim().toUpperCase()})};
+$('spectateBtn').onclick=()=>{if(!profile)return showAuth('login');const code=prompt('Enter the live table code to spectate:');if(code){gameEntryPending=true;refreshAdControl();send('spectate',{code:code.trim().toUpperCase()})}};
 
 connect();setInterval(()=>{if(socket?.readyState===1){send('leaderboard')}},30000);

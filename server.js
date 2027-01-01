@@ -45,7 +45,21 @@ function broadcast(r){for(const p of r.players)send(p.ws,'room',{room:publicRoom
 function code(){return crypto.randomBytes(3).toString('hex').toUpperCase().slice(0,5)}
 function draw(r){if(!r.deck.length)r.deck=shuffled();return r.deck.pop()}
 function removeQueue(uid){for(let i=queue.length-1;i>=0;i--)if(queue[i].uid===uid){const [entry]=queue.splice(i,1);if(entry.timer)clearTimeout(entry.timer)}}
+function userHasGameActivity(uid){
+ const id=String(uid);
+ return queue.some(entry=>String(entry.uid)===id)||[...rooms.values()].some(r=>r.players.some(p=>String(p.uid)===id)||(r.watchers||[]).some(w=>String(w.user?.id||'')===id));
+}
+function cancelPendingDemoReward(uid,message='Rewards are only available in the lobby, outside games.'){
+ const id=String(uid),reward=pendingDemoRewards.get(id);
+ if(!reward)return false;
+ reward.cancelled=true;
+ if(reward.timer)clearTimeout(reward.timer);
+ pendingDemoRewards.delete(id);
+ send(reward.ws,'reward_error',{message});
+ return true;
+}
 async function startMatch(r,a,b){
+ for(const p of [a,b])if(!p.bot)cancelPendingDemoReward(p.uid,'Reward cancelled because a duel is starting. Rewards are only available outside games.');
  const db=await pool.connect();
  try{
   await db.query('BEGIN');
@@ -232,12 +246,13 @@ async function handle(ws,m){
  }
  if(m.type==='auth'){const u=await getUser(m.token);if(!u)return send(ws,'error',{message:'Session expired. Please sign in again.'});ws.user=u;send(ws,'authenticated',{profile:profile(u),ads:await adsFor(u.id)});attachRoom(ws);return}
  if(m.type==='leaderboard'){send(ws,'leaderboard',{rows:await leaderboard()});return}
- if(m.type==='spectate'){const code=String(m.code||'').toUpperCase().replace(/[^A-Z0-9]/g,'');const r=rooms.get(code);if(!r||r.players.length!==2)return send(ws,'error',{message:'Live table not found.'});if(r.players.some(p=>p.uid===uid))return send(ws,'error',{message:'You are already playing at this table.'});r.watchers=r.watchers||[];if(!r.watchers.includes(ws))r.watchers.push(ws);ws.spectating=code;send(ws,'room',{room:publicRoom(r),spectating:true});return}
+ if(m.type==='spectate'){if(!ws.user)return send(ws,'error',{message:'Sign in first.'});const uid=String(ws.user.id);cancelPendingDemoReward(uid,'Reward cancelled because you started spectating. Rewards are only available outside games.');const code=String(m.code||'').toUpperCase().replace(/[^A-Z0-9]/g,'');const r=rooms.get(code);if(!r||r.players.length!==2)return send(ws,'error',{message:'Live table not found.'});if(r.players.some(p=>p.uid===uid))return send(ws,'error',{message:'You are already playing at this table.'});r.watchers=r.watchers||[];if(!r.watchers.includes(ws))r.watchers.push(ws);ws.spectating=code;send(ws,'room',{room:publicRoom(r),spectating:true});return}
  if(!ws.user)return send(ws,'error',{message:'Sign in first.'});
  const uid=String(ws.user.id);
  if(m.type==='profile'){const q=await pool.query('SELECT * FROM duel_users WHERE id=$1',[uid]);if(q.rows[0]){ws.user=q.rows[0];sendProfile(ws)}return}
  if(m.type==='ads'){send(ws,'ads',await adsFor(uid));return}
  if(m.type==='reward'){
+  if(userHasGameActivity(uid))return send(ws,'reward_error',{message:'Rewards are only available in the lobby, outside games.'});
   if(pendingDemoRewards.has(uid))return send(ws,'reward_error',{message:'Your reward is already processing.'});
   try{
    const current=await adsFor(uid);
@@ -245,17 +260,19 @@ async function handle(ws,m){
    const reward={ws,timer:null};pendingDemoRewards.set(uid,reward);
    send(ws,'demo_ad_started',{duration:5,chips:300});
    reward.timer=setTimeout(async()=>{
-    if(pendingDemoRewards.get(uid)!==reward)return;
+    if(reward.cancelled||pendingDemoRewards.get(uid)!==reward||userHasGameActivity(uid))return;
     let db;
     try{
      db=await pool.connect();
      await db.query('BEGIN');
      const count=await db.query("SELECT COUNT(*)::int AS n FROM duel_ad_rewards WHERE user_id=$1 AND created_at>NOW()-INTERVAL '24 hours'",[uid]);
+     if(reward.cancelled||pendingDemoRewards.get(uid)!==reward||userHasGameActivity(uid)){await db.query('ROLLBACK');return;}
      if(Number(count.rows[0].n)>=5){await db.query('ROLLBACK');send(ws,'reward_error',{message:'You have used all five daily rewards.'});return;}
      const updated=await db.query('UPDATE duel_users SET bankroll=bankroll+300 WHERE id=$1 RETURNING *',[uid]);
      if(!updated.rows.length)throw Error('Player account not found.');
      const tid='demo-'+crypto.randomBytes(18).toString('hex');
      await db.query('INSERT INTO duel_ad_rewards(tid,user_id) VALUES($1,$2)',[tid,uid]);
+     if(reward.cancelled||pendingDemoRewards.get(uid)!==reward||userHasGameActivity(uid)){await db.query('ROLLBACK');return;}
      await db.query('COMMIT');
      if(ws.readyState===WebSocket.OPEN){ws.user=updated.rows[0];send(ws,'profile',{profile:profile(updated.rows[0])});send(ws,'demo_ad_complete',{chips:300});send(ws,'ads',await adsFor(uid));}
     }catch(e){
@@ -271,10 +288,12 @@ async function handle(ws,m){
   return;
  }
  if(m.type==='create'){
+  cancelPendingDemoReward(uid,'Reward cancelled because you entered a room. Rewards are only available in the lobby.');
   if([...rooms.values()].some(r=>r.players.some(p=>p.uid===uid)))return send(ws,'error',{message:'Leave your current room first.'});
   const p={uid,name:ws.user.username,ws,cards:[],held:false};let c;do{c=code()}while(rooms.has(c));const r={code:c,players:[p],deck:shuffled(),phase:'waiting',turn:null};rooms.set(c,r);ws.roomCode=c;broadcast(r);return
  }
  if(m.type==='join'){
+  cancelPendingDemoReward(uid,'Reward cancelled because you joined a room. Rewards are only available in the lobby.');
   if([...rooms.values()].some(x=>x.players.some(p=>p.uid===uid)))return send(ws,'error',{message:'Leave your current room first.'});const code=String(m.code||'').toUpperCase().replace(/[^A-Z0-9]/g,'');const r=rooms.get(code);if(!r||r.players.length!==1||r.phase!=='waiting')return send(ws,'error',{message:'Room not found or already full.'});
   if(r.players.some(p=>p.uid===uid))return send(ws,'error',{message:'You created this room.'});
   const p={uid,name:ws.user.username,ws,cards:[],held:false};r.players.push(p);
@@ -282,6 +301,7 @@ async function handle(ws,m){
   return
  }
  if(m.type==='quickmatch'){
+  cancelPendingDemoReward(uid,'Reward cancelled because you started matchmaking. Rewards are only available in the lobby.');
   if(findRoom(ws))return send(ws,'error',{message:'Leave your current room first.'});
   if(Number(ws.user.bankroll)<150)return send(ws,'error',{message:'You need at least 150 chips for the entry and opening cards.'});
   const old=queue.findIndex(x=>x.uid===uid);if(old>=0)return send(ws,'error',{message:'Already searching.'});
