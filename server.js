@@ -64,14 +64,13 @@ function takeAiWaitingPlayer(excludeUid,matchMode){
  }
  return null;
 }
-function pauseAiWaitingPlayer(entry,message){
+function removeAiWaitingPlayer(entry,message){
  if(!entry)return;
- const room=entry.room;
+ const room=entry.room,player=entry.player;
  removeAiWaitingRoom(room);
  if(room&&rooms.get(room.code)===room){
-  room.phase='paused';room.turn=null;room.nextRoundAt=null;
-  room.lastAction={text:message+' Your table is still open.',at:Date.now()};
-  broadcast(room);
+  rooms.delete(room.code);
+  if(player?.ws){player.ws.roomCode=null;send(player.ws,'left',{reason:message+' You have been removed from matchmaking.'});}
  }
 }
 async function startNextHumanRound(a,b,oldRooms=[],matchMode='quickmatch'){
@@ -99,7 +98,7 @@ async function pairAiWaitingPlayers(){
    if(!second){aiNextRoundQueue.unshift(first);break;}
    const lowFunds=[first,second].filter(x=>Number(x.player.ws?.user?.bankroll||0)<150);
    if(lowFunds.length){
-    for(const entry of lowFunds)pauseAiWaitingPlayer(entry,'You need at least 150 chips to enter the next match.');
+    for(const entry of lowFunds)removeAiWaitingPlayer(entry,'You need at least 150 chips to enter the next match.');
     const remaining=lowFunds.includes(first)?(lowFunds.includes(second)?null:second):first;
     if(remaining)aiNextRoundQueue.unshift(remaining);
     continue;
@@ -156,6 +155,19 @@ function scheduleNextRound(room){
   const started=await startMatch(room,room.players[0],room.players[1]);
   room.nextRoundStarting=false;
   if(!started){
+   if(room.matchMode==='quickmatch'&&room.startFailurePlayerUid){
+    const fundingPlan=lowFundsExitPlan(room.players.map(p=>({uid:p.uid,bot:!!p.bot,bankroll:p.ws?.user?.bankroll})),room.startFailurePlayerUid,150);
+    if(fundingPlan){
+     const exhausted=room.players.find(p=>String(p.uid)===fundingPlan.failedUid);
+     const remaining=fundingPlan.remainingUid?room.players.find(p=>String(p.uid)===fundingPlan.remainingUid):null;
+     if(fundingPlan.requeueRemaining&&remaining?.ws?.readyState===WebSocket.OPEN){
+      await continueQuickmatchAfterExit(room,remaining,exhausted,exhausted.name+' ran out of chips · finding another opponent','You are out of chips and cannot enter the next hand. You have been removed from matchmaking.');
+     }else{
+      finishRoomAfterRoundExit(room,remaining?'Both players need at least 150 chips to continue matchmaking.':'You need at least 150 chips to continue matchmaking.');
+     }
+     return;
+    }
+   }
    if(room.players.some(p=>p.leaveAfterRound)){
     finishRoomAfterRoundExit(room,'You left after the previous round.');
     return;
@@ -181,7 +193,7 @@ async function queueForHumanMatch(room,player,message){
     room.aiFallbackRetryTimer=setTimeout(()=>resumeAiFallback(room,player),AI_FALLBACK_RETRY_MS);
    }
 }
-async function continueQuickmatchAfterExit(room,active,leavingPlayer,reason){
+async function continueQuickmatchAfterExit(room,active,leavingPlayer,reason,leavingMessage='You left the match.'){
  if(!room||room.matchMode!=='quickmatch'||!active||!active.ws||active.ws.readyState!==WebSocket.OPEN)return false;
  if(Number(active.ws.user?.bankroll||0)<150){
   room.phase='paused';room.turn=null;room.nextRoundAt=null;
@@ -193,7 +205,7 @@ async function continueQuickmatchAfterExit(room,active,leavingPlayer,reason){
  if(room.botTimer){clearTimeout(room.botTimer);room.botTimer=null;}
  if(room.aiTransitionTimer){clearTimeout(room.aiTransitionTimer);room.aiTransitionTimer=null;}
  removeAiWaitingRoom(room);
- if(leavingPlayer?.ws){leavingPlayer.ws.roomCode=null;send(leavingPlayer.ws,'left',{reason:'You left the match.'});}
+ if(leavingPlayer?.ws){leavingPlayer.ws.roomCode=null;send(leavingPlayer.ws,'left',{reason:leavingMessage});}
  room.players=[active];room.aiFallback=true;room.phase='awaiting_human';room.turn=null;room.pot=0;room.result=null;room.nextRoundAt=null;
  active.leaveAfterRound=false;active.held=false;active.ws.roomCode=room.code;
  await queueForHumanMatch(room,active,reason||'Opponent left · finding another player');
@@ -216,9 +228,7 @@ function scheduleAiNextRound(room){
    return;
   }
   if(Number(player.ws.user?.bankroll||0)<150){
-   room.phase='paused';room.turn=null;room.nextRoundAt=null;
-   room.lastAction={text:'You need at least 150 chips to start the next hand. The table is still open.',at:Date.now()};
-   broadcast(room);
+   finishRoomAfterRoundExit(room,'You are out of chips and cannot enter the next hand. You have been removed from matchmaking.');
    return;
   }
   await queueForHumanMatch(room,player,'Dealer AI left the table · finding another player');
@@ -259,7 +269,7 @@ function cancelPendingDemoReward(uid,message='Rewards are only available in the 
  return true;
 }
 async function startMatch(r,a,b){
- r.startFailureMessage=null;
+ r.startFailureMessage=null;r.startFailurePlayerUid=null;
  for(const p of [a,b])if(!p.bot)cancelPendingDemoReward(p.uid,'Reward cancelled because a duel is starting. Rewards are only available outside games.');
  const db=await pool.connect();
  try{
@@ -268,7 +278,7 @@ async function startMatch(r,a,b){
   for(const p of [a,b]){
    if(p.bot){reserved.push(null);continue;}
    const q=await db.query('UPDATE duel_users SET bankroll=bankroll-150 WHERE id=$1 AND bankroll>=150 RETURNING id,username,bankroll,wins,losses,draws,net,current_streak,best_streak,biggest_pot,most_cards_win,comeback_wins,is_suspended,suspended_until',[p.uid]);
-   if(!q.rows.length)throw Error(p.name+' needs at least 150 chips for the entry and opening cards.');
+   if(!q.rows.length){r.startFailurePlayerUid=String(p.uid);throw Error(p.name+' needs at least 150 chips for the entry and opening cards.');}
    reserved.push(q.rows[0]);
   }
   if(r.cancelNextRound)throw Object.assign(new Error('Next round cancelled.'),{code:'NEXT_ROUND_CANCELLED'});
@@ -286,8 +296,13 @@ async function startMatch(r,a,b){
   try{await db.query('ROLLBACK')}catch{}
   r.startFailureMessage=e.message||'Unable to start match.';
   if(e.code!=='NEXT_ROUND_CANCELLED'){
-   send(a.ws,'error',{message:e.message||'Unable to start match.'});
-   send(b.ws,'error',{message:e.message||'Unable to start match.'});
+   if(r.startFailurePlayerUid){
+    const failed=[a,b].find(p=>String(p.uid)===r.startFailurePlayerUid);
+    send(failed?.ws,'error',{message:e.message||'Unable to start match.'});
+   }else{
+    send(a.ws,'error',{message:e.message||'Unable to start match.'});
+    send(b.ws,'error',{message:e.message||'Unable to start match.'});
+   }
   }
   return false;
  }finally{db.release()}

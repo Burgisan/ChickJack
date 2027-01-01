@@ -12,4 +12,10 @@ function roundDeadline(now=Date.now()){return Number(now)+ROUND_GRACE_MS;}
 function delayUntil(deadline,now=Date.now()){return Math.max(0,Number(deadline||now+ROUND_GRACE_MS)-Number(now));}
 function disconnectExpired(at,now=Date.now(),grace=DISCONNECT_GRACE_MS){return at!==null&&at!==undefined&&Number.isFinite(Number(at))&&Number(now)-Number(at)>=grace;}
 function shouldResumeAiFallback(phase,hasQueueEntry){return phase==='awaiting_human'&&!!hasQueueEntry;}
-module.exports={ROUND_GRACE_MS,DISCONNECT_GRACE_MS,AI_FALLBACK_RETRY_MS,winnerFromTotals,shouldDeferLeave,roundDeadline,delayUntil,disconnectExpired,shouldResumeAiFallback};
+function lowFundsExitPlan(players,failedUid,minimum=150){
+ const failed=Array.isArray(players)?players.find(p=>!p.bot&&String(p.uid)===String(failedUid)):null;
+ if(!failed)return null;
+ const remaining=players.find(p=>p!==failed&&!p.bot);
+ return {failedUid:String(failed.uid),remainingUid:remaining?String(remaining.uid):null,requeueRemaining:!!remaining&&Number(remaining.bankroll||0)>=minimum};
+}
+module.exports={ROUND_GRACE_MS,DISCONNECT_GRACE_MS,AI_FALLBACK_RETRY_MS,winnerFromTotals,shouldDeferLeave,roundDeadline,delayUntil,disconnectExpired,shouldResumeAiFallback,lowFundsExitPlan};
