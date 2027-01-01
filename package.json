@@ -5,7 +5,8 @@
   "description": "Competitive two-player 21 duel",
   "main": "server.js",
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "test": "node --test"
   },
   "engines": {
     "node": ">=20"
