@@ -149,7 +149,7 @@ async function action(ws,msg){
   if(!allowed.includes(msg.emoji)&&!quick.includes(msg.message))throw Error('Unknown reaction.');
   const now=Date.now();
   if(p.lastEmoteAt&&now-p.lastEmoteAt<1200)throw Error('Give it a moment before sending another emote.');
-  p.lastEmoteAt=now;r.lastEmote={userId:p.uid,emoji:allowed.includes(msg.emoji)?msg.emoji:'💬',message:quick.includes(msg.message)?msg.message:null,id:typeof msg.clientId==='string'&&/^[a-z0-9]{8,40}$/i.test(msg.clientId)?msg.clientId:crypto.randomBytes(5).toString('hex'),at:now};broadcast(r);return;
+  p.lastEmoteAt=now;r.lastEmote={userId:p.uid,emoji:allowed.includes(msg.emoji)?msg.emoji:'💬',message:quick.includes(msg.message)?msg.message:null,id:typeof msg.clientId==='string'&&/^[a-z0-9]{8,40}$/i.test(msg.clientId)?msg.clientId:crypto.randomBytes(5).toString('hex'),at:now};for(const player of r.players)send(player.ws,'emote',{emote:r.lastEmote});for(const watcher of (r.watchers||[]))send(watcher,'emote',{emote:r.lastEmote});return;
  }
  // A player can send multiple WebSocket frames before the first async action
  // advances the turn. Serialize gameplay actions per room to prevent extra draws.
