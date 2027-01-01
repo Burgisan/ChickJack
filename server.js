@@ -28,7 +28,6 @@ async function init(){
  if(!installed.users||!installed.sessions||!installed.rewards){
   throw new Error('Database schema is missing. Apply the ChickJack schema before starting the service.');
  }
- await pool.query('ALTER TABLE duel_users ADD COLUMN IF NOT EXISTS current_streak integer NOT NULL DEFAULT 0, ADD COLUMN IF NOT EXISTS best_streak integer NOT NULL DEFAULT 0, ADD COLUMN IF NOT EXISTS biggest_pot integer NOT NULL DEFAULT 0, ADD COLUMN IF NOT EXISTS most_cards_win integer NOT NULL DEFAULT 0, ADD COLUMN IF NOT EXISTS comeback_wins integer NOT NULL DEFAULT 0');
  await pool.query('DELETE FROM duel_sessions WHERE expires_at<NOW()');
 }
 async function issueSession(id){const token=crypto.randomBytes(32).toString('hex');await pool.query("INSERT INTO duel_sessions VALUES($1,$2,NOW()+INTERVAL '30 days')",[hash(token),id]);return token}
