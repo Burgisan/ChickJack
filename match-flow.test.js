@@ -1,7 +1,7 @@
 'use strict';
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const{ROUND_GRACE_MS,DISCONNECT_GRACE_MS,AI_FALLBACK_RETRY_MS,winnerFromTotals,shouldDeferLeave,roundDeadline,delayUntil,disconnectExpired,shouldResumeAiFallback,lowFundsExitPlan,shouldYieldAiSeat}=require('./match-flow');
+const{ROUND_GRACE_MS,DISCONNECT_GRACE_MS,AI_FALLBACK_RETRY_MS,QUICKMATCH_FALLBACK_DELAY_MS,winnerFromTotals,shouldDeferLeave,roundDeadline,delayUntil,disconnectExpired,shouldResumeAiFallback,lowFundsExitPlan,shouldYieldAiSeat}=require('./match-flow');
 test('round winner handles both sides and ties',()=>{
  assert.equal(winnerFromTotals([20,18],['a','b']),'a');
  assert.equal(winnerFromTotals([17,21],['a','b']),'b');
@@ -42,4 +42,10 @@ test('dealer AI only yields its seat when a human opponent is ready',()=>{
  assert.equal(shouldYieldAiSeat(0),false);
  assert.equal(shouldYieldAiSeat(1),true);
  assert.equal(shouldYieldAiSeat(2),true);
+});
+
+test('matchmaking uses short fallback waits without removing the result reading pause',()=>{
+ assert.equal(QUICKMATCH_FALLBACK_DELAY_MS,800);
+ assert.equal(AI_FALLBACK_RETRY_MS,2000);
+ assert.equal(ROUND_GRACE_MS,2000);
 });

@@ -1,7 +1,8 @@
 'use strict';
 const ROUND_GRACE_MS=2000;
 const DISCONNECT_GRACE_MS=30000;
-const AI_FALLBACK_RETRY_MS=7000;
+const AI_FALLBACK_RETRY_MS=2000;
+const QUICKMATCH_FALLBACK_DELAY_MS=800;
 function winnerFromTotals(totals,ids){
  if(!Array.isArray(totals)||totals.length!==2||!Array.isArray(ids)||ids.length!==2)throw new TypeError('A duel requires two totals and two player IDs.');
  if(totals[0]===totals[1])return null;
@@ -19,4 +20,4 @@ function lowFundsExitPlan(players,failedUid,minimum=150){
  return {failedUid:String(failed.uid),remainingUid:remaining?String(remaining.uid):null,requeueRemaining:!!remaining&&Number(remaining.bankroll||0)>=minimum};
 }
 function shouldYieldAiSeat(readyHumanCount){return Number(readyHumanCount)>0;}
-module.exports={ROUND_GRACE_MS,DISCONNECT_GRACE_MS,AI_FALLBACK_RETRY_MS,winnerFromTotals,shouldDeferLeave,roundDeadline,delayUntil,disconnectExpired,shouldResumeAiFallback,lowFundsExitPlan,shouldYieldAiSeat};
+module.exports={ROUND_GRACE_MS,DISCONNECT_GRACE_MS,AI_FALLBACK_RETRY_MS,QUICKMATCH_FALLBACK_DELAY_MS,winnerFromTotals,shouldDeferLeave,roundDeadline,delayUntil,disconnectExpired,shouldResumeAiFallback,lowFundsExitPlan,shouldYieldAiSeat};

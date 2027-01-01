@@ -17,7 +17,7 @@ const server=http.createServer(app),wss=new WebSocket.Server({server,path:'/duel
 const rooms=new Map(),queue=[],pendingDemoRewards=new Map(),aiNextRoundQueue=[];
 let aiPairingBusy=false;
 const {createShuffledShoe}=require('./shoe');
-const {ROUND_GRACE_MS,DISCONNECT_GRACE_MS,AI_FALLBACK_RETRY_MS,winnerFromTotals,shouldDeferLeave,roundDeadline,delayUntil,disconnectExpired,shouldResumeAiFallback,lowFundsExitPlan,shouldYieldAiSeat}=require('./match-flow');
+const {ROUND_GRACE_MS,DISCONNECT_GRACE_MS,AI_FALLBACK_RETRY_MS,QUICKMATCH_FALLBACK_DELAY_MS,winnerFromTotals,shouldDeferLeave,roundDeadline,delayUntil,disconnectExpired,shouldResumeAiFallback,lowFundsExitPlan,shouldYieldAiSeat}=require('./match-flow');
 const hash=s=>crypto.createHmac('sha256',SESSION_SECRET).update(s).digest('hex');
 const send=(ws,type,data={})=>{if(ws?.readyState===WebSocket.OPEN)ws.send(JSON.stringify({type,...data}))};
 app.use('/admin',require('./admin')(pool,wss,send));
@@ -242,24 +242,37 @@ function scheduleAiNextRound(room){
    return;
   }
 
-  // A queued lobby player is already ready to take the AI's seat.
+  // A human already searching gets priority and takes the AI's seat.
   const queued=takeQueuedQuickmatchPlayer(player.uid);
-  if(queued&&shouldYieldAiSeat(1)){
+  if(queued){
    if(await startNextHumanRound(queued,player,[room],'quickmatch'))return;
   }
 
-  // Keep the dealer seated while offering the seat to players coming out of
-  // other AI tables. The AI is removed only after a real human pair exists.
-  room.aiSeatOffered=true;
-  aiNextRoundQueue.push({room,player});
-  broadcast(room);
-  await pairAiWaitingPlayers();
-  if(rooms.get(room.code)===room&&room.phase==='settled'&&room.aiSeatOffered){
-   room.aiFallbackRetryTimer=setTimeout(()=>{
-    room.aiFallbackRetryTimer=null;
-    resumeAiFallback(room,player);
-   },AI_FALLBACK_RETRY_MS);
+  // A player waiting after their previous opponent left is also ready now.
+  const waiting=takeAiWaitingPlayer(player.uid,'quickmatch');
+  if(waiting){
+   if(await startNextHumanRound(waiting.player,player,[room,waiting.room],'quickmatch'))return;
+   aiNextRoundQueue.unshift(waiting);
   }
+
+  // Nobody is ready, so keep the dealer seated and start the next hand
+  // immediately after the normal result-display pause.
+  const bot=room.players.find(p=>p.bot)||{uid:'bot-'+crypto.randomBytes(8).toString('hex'),name:'Dealer AI',ws:null,bot:true,cards:[],held:false};
+  room.players=[player,bot];
+  room.aiSeatOffered=false;
+  room.aiTransitionScheduled=false;
+  room.phase='starting';
+  room.result=null;
+  room.nextRoundAt=null;
+  const started=await startMatch(room,player,bot);
+  if(started)return;
+  if(room.startFailurePlayerUid){
+   finishRoomAfterRoundExit(room,'You are out of chips and cannot enter the next hand. You have been removed from matchmaking.');
+   return;
+  }
+  room.phase='paused';room.turn=null;room.nextRoundAt=null;
+  room.lastAction={text:room.startFailureMessage||'The next AI hand could not start. Your table is still open.',at:Date.now()};
+  broadcast(room);
  },delay);
 }
 async function resumeAiFallback(room,player){
@@ -347,12 +360,16 @@ async function startMatch(r,a,b){
  const db=await pool.connect();
  try{
   await db.query('BEGIN');
+  const players=[a,b],humanPlayers=players.filter(p=>!p.bot);
+  const humanIds=humanPlayers.map(p=>String(p.uid));
+  const reservation=humanIds.length?await db.query('UPDATE duel_users SET bankroll=bankroll-150 WHERE id=ANY($1::bigint[]) AND bankroll>=150 RETURNING id,username,bankroll,wins,losses,draws,net,current_streak,best_streak,biggest_pot,most_cards_win,comeback_wins,is_suspended,suspended_until',[humanIds]):{rows:[]};
+  const reservedById=new Map(reservation.rows.map(row=>[String(row.id),row]));
   const reserved=[];
-  for(const p of [a,b]){
+  for(const p of players){
    if(p.bot){reserved.push(null);continue;}
-   const q=await db.query('UPDATE duel_users SET bankroll=bankroll-150 WHERE id=$1 AND bankroll>=150 RETURNING id,username,bankroll,wins,losses,draws,net,current_streak,best_streak,biggest_pot,most_cards_win,comeback_wins,is_suspended,suspended_until',[p.uid]);
-   if(!q.rows.length){r.startFailurePlayerUid=String(p.uid);throw Error(p.name+' needs at least 150 chips for the entry and opening cards.');}
-   reserved.push(q.rows[0]);
+   const row=reservedById.get(String(p.uid));
+   if(!row){r.startFailurePlayerUid=String(p.uid);throw Error(p.name+' needs at least 150 chips for the entry and opening cards.');}
+   reserved.push(row);
   }
   if(r.cancelNextRound)throw Object.assign(new Error('Next round cancelled.'),{code:'NEXT_ROUND_CANCELLED'});
   await db.query('COMMIT');
@@ -622,7 +639,7 @@ async function handle(ws,m){
     if(waiting){const started=await startNextHumanRound(waiting.player,entry,[waiting.room],'quickmatch');if(!started)aiNextRoundQueue.unshift(waiting);return;}
     const bot={uid:'bot-'+crypto.randomBytes(8).toString('hex'),name:'Dealer AI',ws:null,bot:true,cards:[],held:false};
     await newRoom(entry,bot,{matchMode:'quickmatch',aiFallback:true});
-   },1200);
+   },QUICKMATCH_FALLBACK_DELAY_MS);
   }
   return
  }
