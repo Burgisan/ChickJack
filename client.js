@@ -26,13 +26,14 @@ function handle(m){
  
 }
 function notice(t){const el=$('homeNotice');if(el)el.textContent=t;const roomEl=$('roomNotice');if(roomEl)roomEl.textContent=t}
-let demoAdTimer=null;
-function closeDemoAd(){if(demoAdTimer){clearInterval(demoAdTimer);demoAdTimer=null}const el=$('demoAdOverlay');if(el)el.remove()}
+let demoAdTimer=null,rewardRequestPending=false;
+function closeDemoAd(){if(demoAdTimer){clearInterval(demoAdTimer);demoAdTimer=null}const el=$('demoAdOverlay');if(el)el.remove();document.documentElement.style.overflow='';document.body.style.overflow='';}
 function showDemoAd(seconds){
  closeDemoAd();
  const overlay=document.createElement('div');overlay.id='demoAdOverlay';overlay.className='demo-ad-overlay';
  overlay.innerHTML='<div class="demo-ad-card"><div class="eyebrow">CHICKJACK · DEMO AD</div><div class="demo-ad-screen"><div class="demo-ad-mark">21</div><div class="demo-ad-caption">A short placeholder while rewarded ads are being set up.</div></div><div class="demo-ad-count" id="demoAdCount">Your 300 chips arrive in '+seconds+' seconds</div><div class="tiny">This is not a real advertisement.</div></div>';
  document.body.appendChild(overlay);
+ document.documentElement.style.overflow='hidden';document.body.style.overflow='hidden';
  let left=seconds;const count=$('demoAdCount');
  demoAdTimer=setInterval(()=>{left--;if(left<=0){clearInterval(demoAdTimer);demoAdTimer=null;if(count)count.textContent='Reward processing…'}else if(count)count.textContent='Your 300 chips arrive in '+left+' seconds'},1000);
 }
@@ -86,7 +87,23 @@ $('quickBtn').onclick=()=>profile?send('quickmatch'):showAuth('login');
 $('createBtn').onclick=()=>profile?send('create'):showAuth('login');
 $('joinBtn').onclick=()=>profile?send('join',{code:$('joinCode').value.trim().toUpperCase()}):showAuth('login');
 $('refreshBtn').onclick=()=>{send('profile');send('leaderboard')};
-$('watchAdBtn').onclick=()=>send('reward');
+function requestDemoReward(){
+ if(!profile){showAuth('login');return}
+ if(rewardRequestPending)return;
+ rewardRequestPending=true;
+ const b=$('watchAdBtn'),meta=$('adRewardMeta');
+ if(b){b.disabled=true;b.textContent='Connecting…'}
+ if(meta)meta.textContent='Connecting to reward service…';
+ const started=Date.now();
+ const attempt=()=>{
+  if(!rewardRequestPending)return;
+  if(socket&&socket.readyState===WebSocket.OPEN){send('reward');if(b)b.textContent='Starting…';if(meta)meta.textContent='Opening the 5-second demo…';return}
+  if(Date.now()-started>9000){rewardRequestPending=false;if(b){b.disabled=false;b.textContent='▶ Watch ad · +300'}if(meta)meta.textContent='Connection unavailable. Tap to try again.';return}
+  setTimeout(attempt,250);
+ };
+ attempt();
+}
+$('watchAdBtn').onclick=requestDemoReward;
 $('spectateBtn').onclick=()=>{if(!profile)return showAuth('login');const code=prompt('Enter the live table code to spectate:');if(code)send('spectate',{code:code.trim().toUpperCase()})};
 
 connect();setInterval(()=>{if(socket?.readyState===1){send('leaderboard')}},30000);
