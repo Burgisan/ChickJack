@@ -103,15 +103,34 @@ async function settle(r,winner,reason){
 async function leaderboard(){const q=await pool.query('SELECT username,bankroll,wins,losses,draws,net FROM duel_users ORDER BY bankroll DESC,net DESC LIMIT 20');return q.rows.map(x=>({...x,bankroll:Number(x.bankroll),wins:Number(x.wins),losses:Number(x.losses),draws:Number(x.draws),net:Number(x.net)}))}
 async function next(r,uid){if(r.phase!=='play')return;if(r.players.every(x=>x.held)){const a=total(r.players[0].cards),b=total(r.players[1].cards);await settle(r,a===b?null:a>b?r.players[0].uid:r.players[1].uid,a===b?'Both held on '+a+'.':'Closest to 21 wins.');return}const other=r.players.find(x=>x.uid!==uid);r.turn=other.held?uid:other.uid;broadcast(r)}
 async function action(ws,msg){
- const r=findRoom(ws);if(!r||r.phase!=='play')throw Error('No active duel.');const p=r.players.find(x=>x.uid===String(ws.user.id));
- if(msg.action!=='emote'&&r.turn!==p.uid)throw Error('It is not your turn.');
- if(msg.action==='emote'){const allowed=['😂','😬','😎','😭','🔥','👏','🤯','🫣','💀','🧠'];if(!allowed.includes(msg.emoji))throw Error('Unknown emote.');const now=Date.now();if(p.lastEmoteAt&&now-p.lastEmoteAt<1200)throw Error('Give it a moment before sending another emote.');p.lastEmoteAt=now;r.lastEmote={userId:p.uid,emoji:msg.emoji,id:crypto.randomBytes(5).toString('hex'),at:now};broadcast(r);return}
- if(msg.action==='draw'){
-  if(p.held)throw Error('You have already held.');p.cards.push(draw(r));const t=total(p.cards);
-  if(t>21){await settle(r,r.players.find(x=>x.uid!==p.uid).uid,p.name+' busts at '+t+'.');return}
-  if(t===21){await settle(r,p.uid,p.name+' hit 21.');return}
-  await next(r,p.uid);
- }else if(msg.action==='hold'){p.held=true;await next(r,p.uid)}else throw Error('Unknown action');
+ const r=findRoom(ws);if(!r||r.phase!=='play')throw Error('No active duel.');
+ const p=r.players.find(x=>x.uid===String(ws.user.id));
+ if(msg.action==='emote'){
+  const allowed=['😂','😬','😎','😭','🔥','👏','🤯','🫣','💀','🧠'];
+  if(!allowed.includes(msg.emoji))throw Error('Unknown emote.');
+  const now=Date.now();
+  if(p.lastEmoteAt&&now-p.lastEmoteAt<1200)throw Error('Give it a moment before sending another emote.');
+  p.lastEmoteAt=now;r.lastEmote={userId:p.uid,emoji:msg.emoji,id:crypto.randomBytes(5).toString('hex'),at:now};broadcast(r);return;
+ }
+ // A player can send multiple WebSocket frames before the first async action
+ // advances the turn. Serialize gameplay actions per room to prevent extra draws.
+ if(r.actionBusy)throw Error('Your previous move is still being processed.');
+ if(r.turn!==p.uid)throw Error('It is not your turn.');
+ r.actionBusy=true;
+ try{
+  if(msg.action==='draw'){
+   if(p.held)throw Error('You have already held.');
+   p.cards.push(draw(r));const t=total(p.cards);
+   if(t>21){await settle(r,r.players.find(x=>x.uid!==p.uid).uid,p.name+' busts at '+t+'.');return}
+   if(t===21){await settle(r,p.uid,p.name+' hit 21.');return}
+   await next(r,p.uid);
+  }else if(msg.action==='hold'){
+   if(p.held)throw Error('You have already held.');
+   p.held=true;await next(r,p.uid);
+  }else throw Error('Unknown action');
+ }finally{
+  r.actionBusy=false;
+ }
 }
 async function leave(ws){const r=findRoom(ws);if(!r)return;const p=r.players.find(x=>x.uid===String(ws.user.id));if(r.phase==='play')await settle(r,r.players.find(x=>x.uid!==p.uid).uid,p.name+' left the duel.');else{rooms.delete(r.code);p.ws=null}ws.roomCode=null}
 async function handle(ws,m){
