@@ -17,7 +17,7 @@ const server=http.createServer(app),wss=new WebSocket.Server({server,path:'/duel
 const rooms=new Map(),queue=[],pendingDemoRewards=new Map(),aiNextRoundQueue=[];
 let aiPairingBusy=false;
 const {createShuffledShoe}=require('./shoe');
-const {ROUND_GRACE_MS,DISCONNECT_GRACE_MS,AI_FALLBACK_RETRY_MS,winnerFromTotals,shouldDeferLeave,roundDeadline,delayUntil,disconnectExpired,shouldResumeAiFallback,lowFundsExitPlan}=require('./match-flow');
+const {ROUND_GRACE_MS,DISCONNECT_GRACE_MS,AI_FALLBACK_RETRY_MS,winnerFromTotals,shouldDeferLeave,roundDeadline,delayUntil,disconnectExpired,shouldResumeAiFallback,lowFundsExitPlan,shouldYieldAiSeat}=require('./match-flow');
 const hash=s=>crypto.createHmac('sha256',SESSION_SECRET).update(s).digest('hex');
 const send=(ws,type,data={})=>{if(ws?.readyState===WebSocket.OPEN)ws.send(JSON.stringify({type,...data}))};
 app.use('/admin',require('./admin')(pool,wss,send));
@@ -42,12 +42,21 @@ async function getUser(token){if(typeof token!=='string'||token.length!==64)retu
 async function adsFor(uid){const q=await pool.query("SELECT COUNT(*) n FROM duel_ad_rewards WHERE user_id=$1 AND created_at>NOW()-INTERVAL '24 hours'",[uid]);return{daily:5,left:Math.max(0,5-Number(q.rows[0].n)),chips:300}}
 function sendProfile(ws){send(ws,'profile',{profile:profile(ws.user)})}
 function publicRoom(r){
- return {code:r.code,phase:r.phase,pot:r.pot||0,currentUserId:r.turn,lastAction:r.lastAction||null,aiFallback:!!r.aiFallback,matchMode:r.matchMode||'quickmatch',nextRoundAt:r.nextRoundAt||null,players:(r.phase==='awaiting_human'?r.players.filter(p=>!p.bot):r.players).map(p=>({userId:p.uid,name:p.name,online:!!p.bot||!!p.ws,isBot:!!p.bot,cards:p.cards,total:total(p.cards),held:p.held,leaveAfterRound:!!p.leaveAfterRound})),result:r.result||null,lastEmote:r.lastEmote||null};
+ return {code:r.code,phase:r.phase,pot:r.pot||0,currentUserId:r.turn,lastAction:r.lastAction||null,aiFallback:!!r.aiFallback,aiSeatOffered:!!r.aiSeatOffered,matchMode:r.matchMode||'quickmatch',nextRoundAt:r.nextRoundAt||null,players:(r.phase==='awaiting_human'?r.players.filter(p=>!p.bot):r.players).map(p=>({userId:p.uid,name:p.name,online:!!p.bot||!!p.ws,isBot:!!p.bot,cards:p.cards,total:total(p.cards),held:p.held,leaveAfterRound:!!p.leaveAfterRound})),result:r.result||null,lastEmote:r.lastEmote||null};
 }
 function broadcast(r){for(const p of r.players)send(p.ws,'room',{room:publicRoom(r)});for(const ws of (r.watchers||[]))send(ws,'room',{room:publicRoom(r),spectating:true})}
 function code(){return crypto.randomBytes(3).toString('hex').toUpperCase().slice(0,5)}
 function draw(r){if(!r.deck.length)r.deck=shuffled();return r.deck.pop()}
 function removeQueue(uid){for(let i=queue.length-1;i>=0;i--)if(queue[i].uid===uid){const [entry]=queue.splice(i,1);if(entry.timer)clearTimeout(entry.timer)}}
+function takeQueuedQuickmatchPlayer(excludeUid){
+ for(let i=0;i<queue.length;){
+  const entry=queue[i];
+  if(entry?.matchMode!=='quickmatch'||entry.ws?.readyState!==WebSocket.OPEN){queue.splice(i,1);if(entry?.timer)clearTimeout(entry.timer);continue;}
+  if(String(entry.uid)===String(excludeUid)){i++;continue;}
+  queue.splice(i,1);if(entry.timer)clearTimeout(entry.timer);return entry;
+ }
+ return null;
+}
 function removeAiWaitingRoom(room){
  if(!room)return;
  if(room.aiTransitionTimer){clearTimeout(room.aiTransitionTimer);room.aiTransitionTimer=null;}
@@ -57,7 +66,8 @@ function removeAiWaitingRoom(room){
 function takeAiWaitingPlayer(excludeUid,matchMode){
  for(let i=0;i<aiNextRoundQueue.length;){
   const entry=aiNextRoundQueue[i],room=entry?.room,player=entry?.player;
-  const valid=room&&rooms.get(room.code)===room&&room.phase==='awaiting_human'&&player&&!player.bot&&player.ws?.readyState===WebSocket.OPEN&&(!matchMode||(room.matchMode||'quickmatch')===matchMode);
+  const waitingPhase=room?.phase==='awaiting_human'||(room?.phase==='settled'&&room.aiSeatOffered);
+  const valid=room&&rooms.get(room.code)===room&&waitingPhase&&player&&!player.bot&&player.ws?.readyState===WebSocket.OPEN&&(!matchMode||(room.matchMode||'quickmatch')===matchMode);
   if(!valid){aiNextRoundQueue.splice(i,1);if(room&&rooms.get(room.code)===room&&!room.players.some(p=>!p.bot&&p.ws?.readyState===WebSocket.OPEN))rooms.delete(room.code);continue;}
   if(String(player.uid)===String(excludeUid)){i++;continue;}
   return aiNextRoundQueue.splice(i,1)[0];
@@ -231,11 +241,75 @@ function scheduleAiNextRound(room){
    finishRoomAfterRoundExit(room,'You are out of chips and cannot enter the next hand. You have been removed from matchmaking.');
    return;
   }
-  await queueForHumanMatch(room,player,'Dealer AI left the table · finding another player');
+
+  // A queued lobby player is already ready to take the AI's seat.
+  const queued=takeQueuedQuickmatchPlayer(player.uid);
+  if(queued&&shouldYieldAiSeat(1)){
+   if(await startNextHumanRound(queued,player,[room],'quickmatch'))return;
+  }
+
+  // Keep the dealer seated while offering the seat to players coming out of
+  // other AI tables. The AI is removed only after a real human pair exists.
+  room.aiSeatOffered=true;
+  aiNextRoundQueue.push({room,player});
+  broadcast(room);
+  await pairAiWaitingPlayers();
+  if(rooms.get(room.code)===room&&room.phase==='settled'&&room.aiSeatOffered){
+   room.aiFallbackRetryTimer=setTimeout(()=>{
+    room.aiFallbackRetryTimer=null;
+    resumeAiFallback(room,player);
+   },AI_FALLBACK_RETRY_MS);
+  }
  },delay);
 }
 async function resumeAiFallback(room,player){
- if(!room||rooms.get(room.code)!==room||room.phase!=='awaiting_human')return;
+ if(!room||rooms.get(room.code)!==room)return;
+
+ // An AI seat offer leaves the AI at the table during the matching window.
+ // If nobody is ready by the deadline, simply start another hand against it.
+ if(room.phase==='settled'&&room.aiSeatOffered){
+  if(aiPairingBusy){
+   room.aiFallbackRetryTimer=setTimeout(()=>{room.aiFallbackRetryTimer=null;resumeAiFallback(room,player)},500);
+   return;
+  }
+  if(!aiNextRoundQueue.some(entry=>entry.room===room))return;
+  const queued=takeQueuedQuickmatchPlayer(player.uid);
+  if(queued&&shouldYieldAiSeat(1)){
+   if(await startNextHumanRound(queued,player,[room],'quickmatch'))return;
+  }
+  const waiting=takeAiWaitingPlayer(player.uid,'quickmatch');
+  if(waiting){
+   const started=await startNextHumanRound(waiting.player,player,[room,waiting.room],'quickmatch');
+   if(started)return;
+   aiNextRoundQueue.unshift(waiting);
+  }
+  if(!aiNextRoundQueue.some(entry=>entry.room===room)||rooms.get(room.code)!==room)return;
+  removeAiWaitingRoom(room);
+  if(player.leaveAfterRound){finishRoomAfterRoundExit(room);return;}
+  if(Number(player.ws?.user?.bankroll||0)<150){
+   finishRoomAfterRoundExit(room,'You are out of chips and cannot enter the next hand. You have been removed from matchmaking.');
+   return;
+  }
+  const bot=room.players.find(p=>p.bot)||{uid:'bot-'+crypto.randomBytes(8).toString('hex'),name:'Dealer AI',ws:null,bot:true,cards:[],held:false};
+  room.players=[player,bot];
+  room.aiSeatOffered=false;
+  room.aiTransitionScheduled=false;
+  room.phase='starting';
+  room.result=null;
+  room.nextRoundAt=null;
+  const started=await startMatch(room,player,bot);
+  if(started)return;
+  if(room.startFailurePlayerUid){
+   finishRoomAfterRoundExit(room,'You are out of chips and cannot enter the next hand. You have been removed from matchmaking.');
+   return;
+  }
+  room.phase='paused';room.turn=null;room.lastAction={text:room.startFailureMessage||'The next hand could not start. Your table is still open.',at:Date.now()};
+  broadcast(room);
+  return;
+ }
+
+ // This path is for a human whose opponent left a human-vs-human table.
+ if(room.phase!=='awaiting_human')return;
  if(aiPairingBusy){room.aiFallbackRetryTimer=setTimeout(()=>resumeAiFallback(room,player),500);return;}
  if(!aiNextRoundQueue.some(entry=>entry.room===room))return;
  const waiting=takeAiWaitingPlayer(player.uid);
@@ -249,7 +323,6 @@ async function resumeAiFallback(room,player){
  rooms.delete(room.code);
  const bot={uid:'bot-'+crypto.randomBytes(8).toString('hex'),name:'Dealer AI',ws:null,bot:true,cards:[],held:false};
  if(await newRoom(player,bot,{matchMode:'quickmatch',aiFallback:true}))return;
- // A transient start failure must not send the player to the lobby.
  rooms.set(room.code,room);
  player.ws.roomCode=room.code;
  room.phase='paused';room.turn=null;room.lastAction={text:room.startFailureMessage||'The next match could not start. Your table is still open.',at:Date.now()};
@@ -269,7 +342,7 @@ function cancelPendingDemoReward(uid,message='Rewards are only available in the 
  return true;
 }
 async function startMatch(r,a,b){
- r.startFailureMessage=null;r.startFailurePlayerUid=null;
+ r.startFailureMessage=null;r.startFailurePlayerUid=null;r.aiSeatOffered=false;r.aiTransitionScheduled=false;
  for(const p of [a,b])if(!p.bot)cancelPendingDemoReward(p.uid,'Reward cancelled because a duel is starting. Rewards are only available outside games.');
  const db=await pool.connect();
  try{

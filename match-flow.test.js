@@ -1,7 +1,7 @@
 'use strict';
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const{ROUND_GRACE_MS,DISCONNECT_GRACE_MS,AI_FALLBACK_RETRY_MS,winnerFromTotals,shouldDeferLeave,roundDeadline,delayUntil,disconnectExpired,shouldResumeAiFallback,lowFundsExitPlan}=require('./match-flow');
+const{ROUND_GRACE_MS,DISCONNECT_GRACE_MS,AI_FALLBACK_RETRY_MS,winnerFromTotals,shouldDeferLeave,roundDeadline,delayUntil,disconnectExpired,shouldResumeAiFallback,lowFundsExitPlan,shouldYieldAiSeat}=require('./match-flow');
 test('round winner handles both sides and ties',()=>{
  assert.equal(winnerFromTotals([20,18],['a','b']),'a');
  assert.equal(winnerFromTotals([17,21],['a','b']),'b');
@@ -36,4 +36,10 @@ test('an underfunded player leaves matchmaking while a funded opponent is requeu
 test('both players leave matchmaking when neither can afford the next entry',()=>{
  const plan=lowFundsExitPlan([{uid:'a',bankroll:120},{uid:'b',bankroll:149}], 'a');
  assert.deepEqual(plan,{failedUid:'a',remainingUid:'b',requeueRemaining:false});
+});
+
+test('dealer AI only yields its seat when a human opponent is ready',()=>{
+ assert.equal(shouldYieldAiSeat(0),false);
+ assert.equal(shouldYieldAiSeat(1),true);
+ assert.equal(shouldYieldAiSeat(2),true);
 });

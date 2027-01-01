@@ -18,4 +18,5 @@ function lowFundsExitPlan(players,failedUid,minimum=150){
  const remaining=players.find(p=>p!==failed&&!p.bot);
  return {failedUid:String(failed.uid),remainingUid:remaining?String(remaining.uid):null,requeueRemaining:!!remaining&&Number(remaining.bankroll||0)>=minimum};
 }
-module.exports={ROUND_GRACE_MS,DISCONNECT_GRACE_MS,AI_FALLBACK_RETRY_MS,winnerFromTotals,shouldDeferLeave,roundDeadline,delayUntil,disconnectExpired,shouldResumeAiFallback,lowFundsExitPlan};
+function shouldYieldAiSeat(readyHumanCount){return Number(readyHumanCount)>0;}
+module.exports={ROUND_GRACE_MS,DISCONNECT_GRACE_MS,AI_FALLBACK_RETRY_MS,winnerFromTotals,shouldDeferLeave,roundDeadline,delayUntil,disconnectExpired,shouldResumeAiFallback,lowFundsExitPlan,shouldYieldAiSeat};
