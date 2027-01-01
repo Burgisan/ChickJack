@@ -12,7 +12,9 @@ function send(type,data={}){if(socket&&socket.readyState===1)socket.send(JSON.st
 function handle(m){
  if(m.type==='authenticated'){if(room){room=null;location.reload();return}profile=m.profile;token=m.token||token;if(token)localStorage.setItem('chickjack_token',token);$('authOverlay').classList.add('hidden');updateTop();send('leaderboard');send('ads');return}
  if(m.type==='profile'){profile=m.profile;updateTop();send('ads');return}
- if(m.type==='ads'){const el=$('adRewardMeta');if(el)el.textContent=m.left+' of '+m.daily+' daily rewards available · 300 chips';return}
+ if(m.type==='ads'){const el=$('adRewardMeta');if(el)el.textContent=m.left+' of '+m.daily+' daily demo rewards available · 300 chips';return}
+ if(m.type==='demo_ad_started'){showDemoAd(m.duration||5);return}
+ if(m.type==='demo_ad_complete'){closeDemoAd();notice('Demo reward: +300 chips');return}
  
  if(m.type==='leaderboard'){paintLeaderboard(m.rows||[]);return}
  if(m.type==='room'){room=m.room;spectating=!!m.spectating;renderRoom();return}
@@ -22,7 +24,17 @@ function handle(m){
  if(m.type==='error'){notice(m.message);$('authNotice').textContent=m.message;if($('roomNotice'))$('roomNotice').textContent=m.message;return}
  
 }
-function notice(t){$('homeNotice').textContent=t}
+function notice(t){const el=$('homeNotice');if(el)el.textContent=t;const roomEl=$('roomNotice');if(roomEl)roomEl.textContent=t}
+let demoAdTimer=null;
+function closeDemoAd(){if(demoAdTimer){clearInterval(demoAdTimer);demoAdTimer=null}const el=$('demoAdOverlay');if(el)el.remove()}
+function showDemoAd(seconds){
+ closeDemoAd();
+ const overlay=document.createElement('div');overlay.id='demoAdOverlay';overlay.className='demo-ad-overlay';
+ overlay.innerHTML='<div class="demo-ad-card"><div class="eyebrow">CHICKJACK · DEMO AD</div><div class="demo-ad-screen"><div class="demo-ad-mark">21</div><div class="demo-ad-caption">A short placeholder while rewarded ads are being set up.</div></div><div class="demo-ad-count" id="demoAdCount">Your 300 chips arrive in '+seconds+' seconds</div><div class="tiny">This is not a real advertisement.</div></div>';
+ document.body.appendChild(overlay);
+ let left=seconds;const count=$('demoAdCount');
+ demoAdTimer=setInterval(()=>{left--;if(left<=0){clearInterval(demoAdTimer);demoAdTimer=null;if(count)count.textContent='Reward processing…'}else if(count)count.textContent='Your 300 chips arrive in '+left+' seconds'},1000);
+}
 function updateTop(){const b=profile?money(profile.bankroll):'—';$('balance').textContent=profile?b:'—';$('topBalance').textContent=profile?b:'—';$('balanceMeta').textContent=profile?profile.username+' · '+profile.wins+' wins':'Sign in to view your balance';$('accountBtn').textContent=profile?profile.username:'Sign in';const box=$('profileStats');if(box&&profile)box.innerHTML='<div class="stat"><b>'+profile.currentStreak+'</b><span>Current streak</span></div><div class="stat"><b>'+profile.bestStreak+(profile.bestStreak>=5?'<i class="badge-five">5+ STREAK</i>':'')+'</b><span>Personal best</span></div><div class="stat"><b>'+money(profile.biggestPot)+'</b><span>Biggest pot won</span></div><div class="stat"><b>'+profile.comebackWins+'</b><span>Comeback wins</span></div><div class="stat"><b>'+profile.mostCardsWin+'</b><span>Most draws in a win</span></div>'}
 
 function paintLeaderboard(rows){$('leaderRows').innerHTML=rows.length?rows.slice(0,8).map((r,i)=>'<tr><td class="rank">'+String(i+1).padStart(2,'0')+'</td><td class="leadername">'+escapeHtml(r.username)+'</td><td class="positive">'+money(r.bankroll)+'</td></tr>').join(''):'<tr><td colspan="3" style="text-align:center;color:#758196">No players yet</td></tr>'}
