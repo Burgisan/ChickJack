@@ -13,8 +13,8 @@ function handle(m){
  if(m.type==='authenticated'){if(room){room=null;location.reload();return}profile=m.profile;token=m.token||token;if(token)localStorage.setItem('chickjack_token',token);$('authOverlay').classList.add('hidden');updateTop();send('leaderboard');send('ads');return}
  if(m.type==='profile'){profile=m.profile;updateTop();send('ads');return}
  if(m.type==='ads'){const el=$('adRewardMeta');if(el)el.textContent=m.left+' of '+m.daily+' daily demo rewards available · 300 chips';return}
- if(m.type==='demo_ad_started'){showDemoAd(m.duration||5);return}
- if(m.type==='demo_ad_complete'){closeDemoAd();notice('Demo reward: +300 chips');return}
+ if(m.type==='demo_ad_started'){rewardRequestPending=true;if(rewardAckTimer){clearTimeout(rewardAckTimer);rewardAckTimer=null}const b=$('watchAdBtn');if(b){b.disabled=true;b.textContent='Reward processing…'}showDemoAd(m.duration||5);return}
+ if(m.type==='demo_ad_complete'){rewardRequestPending=false;if(rewardAckTimer){clearTimeout(rewardAckTimer);rewardAckTimer=null}closeDemoAd();const b=$('watchAdBtn');if(b){b.disabled=false;b.textContent='▶ Watch ad · +300'}notice('Demo reward: +300 chips');return}
  
  if(m.type==='leaderboard'){paintLeaderboard(m.rows||[]);return}
  if(m.type==='room'){room=m.room;spectating=!!m.spectating;renderRoom();return}
@@ -22,7 +22,7 @@ function handle(m){
  if(m.type==='leaving'){const notice=$('roomNotice');if(notice)notice.textContent=m.message||'Leaving table…';const button=$('leaveBtn');if(button){button.disabled=true;button.textContent='Leaving…'}return}
  if(m.type==='left'){room=null;location.reload();return}
  if(m.type==='tables'){return}
- if(m.type==='error'){notice(m.message);$('authNotice').textContent=m.message;if($('roomNotice'))$('roomNotice').textContent=m.message;return}
+ if(m.type==='error'){rewardRequestPending=false;if(rewardAckTimer){clearTimeout(rewardAckTimer);rewardAckTimer=null}closeDemoAd();const b=$('watchAdBtn');if(b){b.disabled=false;b.textContent='▶ Watch ad · +300'}notice(m.message);$('authNotice').textContent=m.message;if($('roomNotice'))$('roomNotice').textContent=m.message;return}
  
 }
 function notice(t){const el=$('homeNotice');if(el)el.textContent=t;const roomEl=$('roomNotice');if(roomEl)roomEl.textContent=t}
