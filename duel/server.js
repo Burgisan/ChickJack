@@ -107,7 +107,7 @@ async function action(ws,msg){
   if(t>21){await settle(r,r.players.find(x=>x.uid!==p.uid).uid,p.name+' busts at '+t+'.');return}
   if(t===21){await settle(r,p.uid,p.name+' hit 21.');return}
   await next(r,p.uid);
- }else if(msg.action==='hold'){p.held=true;next(r,p.uid)}else throw Error('Unknown action');
+ }else if(msg.action==='hold'){p.held=true;await next(r,p.uid)}else throw Error('Unknown action');
 }
 async function leave(ws){const r=findRoom(ws);if(!r)return;const p=r.players.find(x=>x.uid===String(ws.user.id));if(r.phase==='play')await settle(r,r.players.find(x=>x.uid!==p.uid).uid,p.name+' left the duel.');else{rooms.delete(r.code);p.ws=null}ws.roomCode=null}
 async function handle(ws,m){
@@ -148,7 +148,7 @@ async function handle(ws,m){
  }
  if(m.type==='action'){await action(ws,m);return}
  if(m.type==='leave'){await leave(ws);ws.roomCode=null;return}
- if(m.type==='rematch'){const r=findRoom(ws);if(!r||r.phase!=='settled')return send(ws,'error',{message:'No finished duel to rematch.'});if(r.players.length!==2||r.players.some(p=>!p.ws||p.ws.readyState!==WebSocket.OPEN))return send(ws,'error',{message:'Both players must still be connected.'});const a=r.players[0],b=r.players[1];r.deck=shuffled();a.cards=[draw(r),draw(r)];b.cards=[draw(r),draw(r)];a.held=b.held=false;r.turn=r.players[crypto.randomInt(2)].uid;r.phase='play';r.result=null;broadcast(r);return}
+ if(m.type==='rematch'){const r=findRoom(ws);if(!r||r.phase!=='settled')return send(ws,'error',{message:'No finished duel to rematch.'});if(r.players.length!==2||r.players.some(p=>!p.ws||p.ws.readyState!==WebSocket.OPEN))return send(ws,'error',{message:'Both players must still be connected.'});r.result=null;r.phase='waiting';const ok=await startMatch(r,r.players[0],r.players[1]);if(!ok)r.phase='settled';return}
 }
 wss.on('connection',ws=>{ws.on('message',raw=>{let m;try{m=JSON.parse(raw.toString())}catch{return}handle(ws,m).catch(e=>{console.error(e);send(ws,'error',{message:'Server error. Please try again.'})})});ws.on('close',()=>{if(!ws.user)return;removeQueue(String(ws.user.id));const r=findRoom(ws);if(r&&r.phase==='play'){const p=r.players.find(x=>x.uid===String(ws.user.id));if(p&&p.ws===ws)p.ws=null;}else if(r){r.players=r.players.filter(p=>p.uid!==String(ws.user.id));if(!r.players.length)rooms.delete(r.code);else broadcast(r)}})});
 server.listen(PORT,()=>console.log('ChickJack Duel listening on '+PORT));
