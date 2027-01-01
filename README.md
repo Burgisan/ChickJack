@@ -1,34 +1,41 @@
-# ChickJack Duel
+# ChickJack
 
-Independent head-to-head "game of chicken" built as a subproject of this repository. The existing root application is not changed.
+A clean, competitive two-player 21 duel. Draw or hold, read your opponent, and don't go over.
 
-## Deploy as a separate Render service
+## Deploy on Render
 
-Create a new Render Web Service from this repository and use the settings in `render.yaml`. The blueprint uses `rootDir: duel`, so it runs only this application.
+Create a new Web Service from this repository. Render can use the root `render.yaml` blueprint.
 
-Set:
-- `DATABASE_URL`: a PostgreSQL connection string (Neon works).
-- `SESSION_SECRET`: a long random secret (Render can generate this).
+Required environment variables:
+- `DATABASE_URL`: PostgreSQL connection string (Neon works).
+- `SESSION_SECRET`: a long random secret. Render can generate this automatically from the blueprint.
 
-The app listens on `PORT`, serves its UI at `/duel`, WebSocket at `/duel/ws`, and health check at `/health`.
+Build: `npm install`  
+Start: `npm start`  
+Health check: `/health`
 
-## Rules
+The app is served at the domain root. WebSocket endpoint: `/ws`.
 
-Two players alternate turns and may Draw or Hold. Aces count as 1 or 11, face cards as 10. Going over 21 loses immediately; reaching exactly 21 wins immediately. When both players hold, the closest total to 21 wins; equal totals are a draw. The server owns the shuffled six-deck shoe, card draws, turn state, and settlement.
+## Gameplay
 
-The current match stake is 50 play-chips per player. There is no cash-out or real-money wagering.
+- Two players alternate turns and choose Draw or Hold.
+- Aces count as 1 or 11; face cards count as 10.
+- Going over 21 loses immediately; exactly 21 wins immediately.
+- When both players hold, the closest total to 21 wins; equal totals are a draw.
+- A six-deck shuffled shoe is owned and dealt by the server.
+- Match entry is 50 play-chips per player. The winner receives the 100-chip pot; a draw returns both stakes.
+- Quick matchmaking and private five-character room codes.
+- Animated in-game emoji reactions with a server-side cooldown.
 
-## Accounts and chips
+## Accounts, chips and ranking
 
-Accounts, password hashes, sessions, balances, match stats, and leaderboard are stored in the separate `duel_*` PostgreSQL tables.
+Accounts, password hashes, sessions, balances, match stats, and rankings use PostgreSQL tables prefixed `duel_`. Passwords are bcrypt-hashed, and session tokens are stored as HMAC hashes.
 
 ## Rewarded ads
 
-The endpoint is intentionally disabled until a real rewarded-ad provider can verify completion server-side. The client must never award chips based on a client-supplied "completed" flag. Configure a provider and signed SSV callback before enabling rewards. The current UI exposes the reward area but cannot award chips.
+The reward button is present, but rewards are disabled until a real rewarded-ad provider and server-side completion verification are configured. Client-side "completed" messages are not trusted.
 
-## Notes
+## Operational notes
 
-- Private rooms are created with a five-character invite code.
-- Quick match pairs online players in the queue.
-- Lobby and match state are in process memory; a server restart clears active matches but not accounts, balances, or leaderboard.
-- This is a play-chip game, not a gambling service.
+- Active rooms and matchmaking queues currently live in server memory. A service restart clears active matches; accounts and balances persist.
+- This is a play-chip game. It has no cash-out or real-money wagering.
