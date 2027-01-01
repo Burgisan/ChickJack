@@ -91,7 +91,7 @@ function scheduleBotTurn(r){
     bot.cards.push(draw(r));
     const t=total(bot.cards);
     if(t>21)await settle(r,human.uid,'Dealer AI busts at '+t+'.');
-    else if(t===21)await settle(r,bot.uid,'Dealer AI hits 21.');
+    else if(t===21){bot.held=true;await next(r,bot.uid)}
     else await next(r,bot.uid);
    }else{
     bot.held=true;
@@ -154,7 +154,7 @@ async function action(ws,msg){
    if(p.held)throw Error('You have already held.');
    p.cards.push(draw(r));const t=total(p.cards);
    if(t>21){await settle(r,r.players.find(x=>x.uid!==p.uid).uid,p.name+' busts at '+t+'.');return}
-   if(t===21){await settle(r,p.uid,p.name+' hit 21.');return}
+   if(t===21)p.held=true;
    await next(r,p.uid);
   }else if(msg.action==='hold'){
    if(p.held)throw Error('You have already held.');
