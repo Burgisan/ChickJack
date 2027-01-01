@@ -35,7 +35,7 @@ async function getUser(token){if(typeof token!=='string'||token.length!==64)retu
 async function adsFor(uid){const q=await pool.query("SELECT COUNT(*) n FROM duel_ad_rewards WHERE user_id=$1 AND created_at>NOW()-INTERVAL '24 hours'",[uid]);return{daily:5,left:Math.max(0,5-Number(q.rows[0].n)),chips:100}}
 function sendProfile(ws){send(ws,'profile',{profile:profile(ws.user)})}
 function publicRoom(r){
- return {code:r.code,phase:r.phase,pot:r.pot||0,currentUserId:r.turn,players:r.players.map(p=>({userId:p.uid,name:p.name,online:!!p.bot||!!p.ws,isBot:!!p.bot,cards:p.cards,total:total(p.cards),held:p.held})),result:r.result||null,lastEmote:r.lastEmote||null};
+ return {code:r.code,phase:r.phase,pot:r.pot||0,currentUserId:r.turn,pot:r.pot||0,players:r.players.map(p=>({userId:p.uid,name:p.name,online:!!p.bot||!!p.ws,isBot:!!p.bot,cards:p.cards,total:total(p.cards),held:p.held})),result:r.result||null,lastEmote:r.lastEmote||null};
 }
 function broadcast(r){for(const p of r.players)send(p.ws,'room',{room:publicRoom(r)})}
 function code(){return crypto.randomBytes(3).toString('hex').toUpperCase().slice(0,5)}
@@ -89,6 +89,7 @@ function scheduleBotTurn(r){
    // If the human has already held, keep drawing only while behind.
    const shouldDraw=botTotal<17||(human.held&&botTotal<humanTotal&&botTotal<21);
    if(shouldDraw){
+    bot.contributed=(bot.contributed||150)+100;r.pot=(r.pot||0)+100;
     bot.cards.push(draw(r));bot.contributed=(bot.contributed||0)+100;r.pot=(r.pot||0)+100;
     const t=total(bot.cards);
     if(t>21)await settle(r,human.uid,'Dealer AI busts at '+t+'.');
@@ -122,7 +123,7 @@ async function settle(r,winner,reason){
   const q=humanIds.length?await db.query('SELECT id,username,bankroll,wins,losses,draws,net FROM duel_users WHERE id=ANY($1::bigint[])',[humanIds]):{rows:[]};
   await db.query('COMMIT');
   for(const row of q.rows){const p=byUid.get(String(row.id));if(p.ws){p.ws.user=row;send(p.ws,'profile',{profile:profile(row)})}}
-  r.result={winnerId:winner,reason,deltaByUid:Object.fromEntries(r.players.map(p=>[p.uid,winner? (p.uid===winner?50:-50):0]))};
+  r.result={winnerId:winner,reason,deltaByUid:Object.fromEntries(r.players.map(p=>[p.uid,winner?(p.uid===winner?Number(r.pot||0)-Number(p.contributed||150):-Number(p.contributed||150)):0]))};
   r.phase='settled';r.settling=false;broadcast(r);
   const rows=await leaderboard();
   for(const p of r.players)if(p.ws)send(p.ws,'leaderboard',{rows});
