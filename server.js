@@ -4,7 +4,7 @@ const PORT=Number(process.env.PORT||10000),DATABASE_URL=process.env.DATABASE_URL
 if(!DATABASE_URL||!SESSION_SECRET){console.error('Missing DATABASE_URL or SESSION_SECRET');process.exit(1)}
 const pool=new Pool({connectionString:DATABASE_URL,ssl:{rejectUnauthorized:false},max:5});
 const app=express();app.use(express.json({limit:'8kb'}));
-app.get('/health',(_q,s)=>s.json({ok:true,service:'chickjack-duel'}));
+app.get('/health',(_q,s)=>s.json({ok:true,service:'jickjack-duel'}));
 app.get('/',(_q,s)=>s.sendFile(path.join(__dirname,'index.html')));
 app.get('/duel',(q,s)=>s.sendFile(path.join(__dirname,'index.html')));
 app.get('/legal',(q,s)=>s.sendFile(path.join(__dirname,'legal.html')));
@@ -12,7 +12,7 @@ app.get('/duel/client.js',(q,s)=>s.sendFile(path.join(__dirname,'client.js')));
 app.get('/logo.svg',(q,s)=>s.type('image/svg+xml').sendFile(path.join(__dirname,'logo.svg')));
 app.get('/favicon.svg',(q,s)=>s.type('image/svg+xml').sendFile(path.join(__dirname,'favicon.svg')));
 app.get('/favicon.ico',(q,s)=>s.type('image/svg+xml').sendFile(path.join(__dirname,'favicon.svg')));
-app.get('/duel/config',(_q,s)=>s.json({name:'ChickJack Duel',adMode:process.env.REWARDED_AD_PROVIDER?'verified-provider-required':'disabled-demo-only'}));
+app.get('/duel/config',(_q,s)=>s.json({name:'JickJack Duel',adMode:process.env.REWARDED_AD_PROVIDER?'verified-provider-required':'disabled-demo-only'}));
 const server=http.createServer(app),wss=new WebSocket.Server({server,path:'/duel/ws',maxPayload:8192});
 const rooms=new Map(),queue=[],pendingDemoRewards=new Map();
 const {createShuffledShoe}=require('./shoe');
@@ -30,7 +30,7 @@ async function init(){
   to_regclass('public.duel_ad_rewards') AS rewards`);
  const installed=schema.rows[0];
  if(!installed.users||!installed.sessions||!installed.rewards){
-  throw new Error('Database schema is missing. Apply the ChickJack schema before starting the service.');
+  throw new Error('Database schema is missing. Apply the JickJack schema before starting the service.');
  }
  await pool.query('DELETE FROM duel_sessions WHERE expires_at<NOW()');
 }
@@ -294,4 +294,4 @@ async function handle(ws,m){
  if(m.type==='rematch'){const r=findRoom(ws);if(!r||r.phase!=='settled')return send(ws,'error',{message:'No finished duel to rematch.'});if(r.players.length!==2||r.players.some(p=>!p.bot&&(!p.ws||p.ws.readyState!==WebSocket.OPEN)))return send(ws,'error',{message:'Both players must still be connected.'});if(r.botTimer){clearTimeout(r.botTimer);r.botTimer=null;}r.result=null;r.phase='waiting';const ok=await startMatch(r,r.players[0],r.players[1]);if(!ok)r.phase='settled';return}
 }
 wss.on('connection',ws=>{ws.on('message',raw=>{let m;try{m=JSON.parse(raw.toString())}catch{return}handle(ws,m).catch(e=>{console.error(e);send(ws,'error',{message:'Server error. Please try again.'})})});ws.on('close',()=>{if(ws.spectating){const watched=rooms.get(ws.spectating);if(watched?.watchers)watched.watchers=watched.watchers.filter(x=>x!==ws);ws.spectating=null}if(!ws.user)return;removeQueue(String(ws.user.id));const r=findRoom(ws);if(r&&r.phase==='play'){const p=r.players.find(x=>x.uid===String(ws.user.id));if(p&&p.ws===ws)p.ws=null;}else if(r){r.players=r.players.filter(p=>p.uid!==String(ws.user.id));if(!r.players.length)rooms.delete(r.code);else broadcast(r)}})});
-init().then(()=>server.listen(PORT,()=>console.log('ChickJack Duel listening on '+PORT))).catch(e=>{console.error('Database initialization failed',e);process.exit(1)});
+init().then(()=>server.listen(PORT,()=>console.log('JickJack Duel listening on '+PORT))).catch(e=>{console.error('Database initialization failed',e);process.exit(1)});
