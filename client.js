@@ -22,7 +22,8 @@ function handle(m){
  if(m.type==='leaving'){const notice=$('roomNotice');if(notice)notice.textContent=m.message||'Leaving table…';const button=$('leaveBtn');if(button){button.disabled=true;button.textContent='Leaving…'}return}
  if(m.type==='left'){room=null;location.reload();return}
  if(m.type==='tables'){return}
- if(m.type==='error'){rewardRequestPending=false;if(rewardAckTimer){clearTimeout(rewardAckTimer);rewardAckTimer=null}closeDemoAd();const b=$('watchAdBtn');if(b){b.disabled=false;b.textContent='▶ Watch ad · +300'}notice(m.message);$('authNotice').textContent=m.message;if($('roomNotice'))$('roomNotice').textContent=m.message;return}
+ if(m.type==='reward_error'){rewardRequestPending=false;if(rewardAckTimer){clearTimeout(rewardAckTimer);rewardAckTimer=null}closeDemoAd();const b=$('watchAdBtn');if(b){b.disabled=false;b.textContent='▶ Watch ad · +300'}const meta=$('adRewardMeta');if(meta)meta.textContent=m.message||'Reward could not be completed. Please try again.';notice(m.message||'Reward could not be completed. Please try again.');return}
+ if(m.type==='error'){notice(m.message);$('authNotice').textContent=m.message;if($('roomNotice'))$('roomNotice').textContent=m.message;return}
  
 }
 function notice(t){const el=$('homeNotice');if(el)el.textContent=t;const roomEl=$('roomNotice');if(roomEl)roomEl.textContent=t}
