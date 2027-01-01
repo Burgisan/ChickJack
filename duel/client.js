@@ -10,7 +10,7 @@ function connect(){
 }
 function send(type,data={}){if(socket&&socket.readyState===1)socket.send(JSON.stringify({type,...data}));}
 function handle(m){
- if(m.type==='authenticated'){profile=m.profile;token=m.token||token;if(token)localStorage.setItem('chickjack_token',token);paintProfile(m.ads);send('leaderboard');if(m.room){};updateTop();return}
+ if(m.type==='authenticated'){profile=m.profile;token=m.token||token;if(token)localStorage.setItem('chickjack_token',token);$('authOverlay').classList.add('hidden');paintProfile(m.ads);send('leaderboard');updateTop();return}
  if(m.type==='profile'){profile=m.profile;updateTop();return}
  if(m.type==='ads'){paintAds(m);return}
  if(m.type==='leaderboard'){paintLeaderboard(m.rows||[]);return}
@@ -36,7 +36,7 @@ function renderRoom(){
  let title='',sub='',controls='';
  if(waiting){title='Your table is ready';sub='Invite code: '+r.code+' · Share it to bring in an opponent.';controls='<button class="btn subtle" id="copyCode">Copy invite code · '+r.code+'</button> <button class="btn ghost" id="leaveBtn">Leave room</button>'}
  else if(r.phase==='play'){const mine=r.currentUserId===profile.id;title=mine?'Your move':'Opponent is thinking';sub=mine?'Draw another card or hold your total.':'Waiting for '+escapeHtml(opp?.name||'opponent')+'.';controls=mine?'<button class="btn primary draw" id="drawBtn">＋ Draw card</button><button class="btn subtle hold" id="holdBtn">Hold</button>':'<button class="btn subtle" disabled>Waiting for opponent…</button>'}
- else if(r.phase==='settled'){title=r.result?.winnerId===profile.id?'You win the duel':r.result?.winnerId?'You lost this duel':'It’s a draw';sub=(r.result?.reason||'Match settled')+' · '+(r.result?.delta>0?'+':'')+money(r.result?.delta||0)+' chips';controls='<button class="btn primary" id="rematchBtn">Play again</button><button class="btn subtle" id="leaveBtn">Leave table</button>'}
+ else if(r.phase==='settled'){title=r.result?.winnerId===profile.id?'You win the duel':r.result?.winnerId?'You lost this duel':'It’s a draw';sub=(r.result?.reason||'Match settled')+' · '+((r.result?.deltaByUid?.[profile.id]||0)>0?'+':'')+money(r.result?.deltaByUid?.[profile.id]||0)+' chips';controls='<button class="btn primary" id="rematchBtn">Play again</button><button class="btn subtle" id="leaveBtn">Leave table</button>'}
  else {title='Match lobby';sub='Waiting for the duel to begin.';controls=''}
  $('arena').innerHTML=body+'<div class="centerstatus"><div class="turntitle">'+title+'</div><div class="turnsub">'+sub+'</div></div><div class="controls">'+controls+'</div><div class="notice" id="roomNotice"></div>';
  if($('drawBtn'))$('drawBtn').onclick=()=>send('action',{action:'draw'});
