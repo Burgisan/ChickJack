@@ -141,16 +141,22 @@ async function settle(r,winner,reason){
 async function leaderboard(){const q=await pool.query('SELECT username,bankroll,wins,losses,draws,net FROM duel_users ORDER BY bankroll DESC,net DESC LIMIT 20');return q.rows.map(x=>({...x,bankroll:Number(x.bankroll),wins:Number(x.wins),losses:Number(x.losses),draws:Number(x.draws),net:Number(x.net)}))}
 async function next(r,uid){if(r.phase!=='play')return;if(r.players.every(x=>x.held)){const a=total(r.players[0].cards),b=total(r.players[1].cards);await settle(r,a===b?null:a>b?r.players[0].uid:r.players[1].uid,a===b?'Both held on '+a+'.':'Closest to 21 wins.');return}const other=r.players.find(x=>x.uid!==uid);r.turn=other.held?uid:other.uid;broadcast(r);scheduleBotTurn(r)}
 async function action(ws,msg){
- const r=findRoom(ws);if(!r||r.phase!=='play')throw Error('No active duel.');
- const p=r.players.find(x=>x.uid===String(ws.user.id));
+ const r=findRoom(ws);
+ // Reactions are cosmetic and remain available while the table is waiting,
+ // playing, or showing its result. They must never block the Leave action.
  if(msg.action==='emote'){
+  if(!r)return;
+  const p=r.players.find(x=>x.uid===String(ws.user.id));
+  if(!p)return;
   const allowed=['😂','😬','😎','😭','🔥','👏','🤯','🫣','💀','🧠'];
   const quick=['Bluff','Nervous','Confident','Nice try','Your move','Feeling lucky?','I wouldn’t.'];
-  if(!allowed.includes(msg.emoji)&&!quick.includes(msg.message))throw Error('Unknown reaction.');
+  if(!allowed.includes(msg.emoji)&&!quick.includes(msg.message))return;
   const now=Date.now();
   if(p.lastEmoteAt&&now-p.lastEmoteAt<3000)return;
   p.lastEmoteAt=now;r.lastEmote={userId:p.uid,emoji:allowed.includes(msg.emoji)?msg.emoji:'💬',message:quick.includes(msg.message)?msg.message:null,id:typeof msg.clientId==='string'&&/^[a-z0-9]{8,40}$/i.test(msg.clientId)?msg.clientId:crypto.randomBytes(5).toString('hex'),at:now};for(const player of r.players)send(player.ws,'emote',{emote:r.lastEmote});for(const watcher of (r.watchers||[]))send(watcher,'emote',{emote:r.lastEmote});return;
  }
+ if(!r||r.phase!=='play')throw Error('No active duel.');
+ const p=r.players.find(x=>x.uid===String(ws.user.id));
  // A player can send multiple WebSocket frames before the first async action
  // advances the turn. Serialize gameplay actions per room to prevent extra draws.
  if(r.actionBusy)throw Error('Your previous move is still being processed.');
