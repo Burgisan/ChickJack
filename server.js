@@ -135,11 +135,17 @@ function scheduleNextRound(room){
  room.nextRoundTimer=setTimeout(async()=>{
   room.nextRoundTimer=null;
   if(rooms.get(room.code)!==room||room.phase!=='settled')return;
-  if(room.players.some(p=>p.leaveAfterRound)){
+  const leavingPlayer=room.players.find(p=>p.leaveAfterRound);
+  if(leavingPlayer){
+   const remaining=room.players.find(p=>p!==leavingPlayer&&!p.bot&&p.ws?.readyState===WebSocket.OPEN);
+   if(remaining&&await continueQuickmatchAfterExit(room,remaining,leavingPlayer,leavingPlayer.name+' left · finding another opponent'))return;
    finishRoomAfterRoundExit(room,'Your opponent left after the round finished.');
    return;
   }
-  if(room.players.some(p=>!p.bot&&(!p.ws||p.ws.readyState!==WebSocket.OPEN))){
+  const disconnectedPlayer=room.players.find(p=>!p.bot&&(!p.ws||p.ws.readyState!==WebSocket.OPEN));
+  if(disconnectedPlayer){
+   const remaining=room.players.find(p=>p!==disconnectedPlayer&&!p.bot&&p.ws?.readyState===WebSocket.OPEN);
+   if(remaining&&await continueQuickmatchAfterExit(room,remaining,disconnectedPlayer,disconnectedPlayer.name+' disconnected · finding another opponent'))return;
    finishRoomAfterRoundExit(room,'Your opponent disconnected after the round finished.');
    return;
   }
@@ -163,6 +169,36 @@ function scheduleNextRound(room){
   }
  },delay);
 }
+async function queueForHumanMatch(room,player,message){
+   room.phase='awaiting_human';
+   room.turn=null;
+   room.nextRoundAt=null;
+   room.lastAction={text:message||'Searching for another human opponent',at:Date.now()};
+   broadcast(room);
+   aiNextRoundQueue.push({room,player});
+   await pairAiWaitingPlayers();
+   if(rooms.get(room.code)===room&&room.phase==='awaiting_human'&&shouldResumeAiFallback(room.phase,aiNextRoundQueue.some(entry=>entry.room===room))){
+    room.aiFallbackRetryTimer=setTimeout(()=>resumeAiFallback(room,player),AI_FALLBACK_RETRY_MS);
+   }
+}
+async function continueQuickmatchAfterExit(room,active,leavingPlayer,reason){
+ if(!room||room.matchMode!=='quickmatch'||!active||!active.ws||active.ws.readyState!==WebSocket.OPEN)return false;
+ if(Number(active.ws.user?.bankroll||0)<150){
+  room.phase='paused';room.turn=null;room.nextRoundAt=null;
+  room.lastAction={text:'You need at least 150 chips to continue matchmaking. Your table is still open.',at:Date.now()};
+  broadcast(room);
+  return true;
+ }
+ if(room.nextRoundTimer){clearTimeout(room.nextRoundTimer);room.nextRoundTimer=null;}
+ if(room.botTimer){clearTimeout(room.botTimer);room.botTimer=null;}
+ if(room.aiTransitionTimer){clearTimeout(room.aiTransitionTimer);room.aiTransitionTimer=null;}
+ removeAiWaitingRoom(room);
+ if(leavingPlayer?.ws){leavingPlayer.ws.roomCode=null;send(leavingPlayer.ws,'left',{reason:'You left the match.'});}
+ room.players=[active];room.aiFallback=true;room.phase='awaiting_human';room.turn=null;room.pot=0;room.result=null;room.nextRoundAt=null;
+ active.leaveAfterRound=false;active.held=false;active.ws.roomCode=room.code;
+ await queueForHumanMatch(room,active,reason||'Opponent left · finding another player');
+ return true;
+}
 function scheduleAiNextRound(room){
  if(!room?.aiFallback||room.aiTransitionScheduled)return;
  room.aiTransitionScheduled=true;
@@ -185,16 +221,7 @@ function scheduleAiNextRound(room){
    broadcast(room);
    return;
   }
-  room.phase='awaiting_human';
-  room.turn=null;
-  room.nextRoundAt=null;
-  room.lastAction={text:'Dealer AI left the table · waiting for a human opponent',at:Date.now()};
-  broadcast(room);
-  aiNextRoundQueue.push({room,player});
-  await pairAiWaitingPlayers();
-  if(rooms.get(room.code)===room&&room.phase==='awaiting_human'&&shouldResumeAiFallback(room.phase,aiNextRoundQueue.some(entry=>entry.room===room))){
-   room.aiFallbackRetryTimer=setTimeout(()=>resumeAiFallback(room,player),AI_FALLBACK_RETRY_MS);
-  }
+  await queueForHumanMatch(room,player,'Dealer AI left the table · finding another player');
  },delay);
 }
 async function resumeAiFallback(room,player){
