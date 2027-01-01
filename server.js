@@ -289,7 +289,7 @@ async function settle(r,winner,reason){
  if(r.phase==='settled'||r.phase==='series_complete'||r.settling)return;
  r.settling=true;r.phase='settling';
  const byUid=new Map(r.players.map(p=>[p.uid,p]));
- const db=await pool.connect();
+ const db=await pool.connect();let committed=false;
  try{
   await db.query('BEGIN');
   for(const p of r.players){
@@ -307,18 +307,21 @@ async function settle(r,winner,reason){
   const deltas=r.players.map(p=>winner?(p.uid===winner?Number(r.pot||0)-Number(p.contributed||150):-Number(p.contributed||150)):0);
   const seriesAfter=r.series?recordSeriesRound(r.series,playerIds,winner):null,seriesView=seriesAfter?seriesResultFor(seriesAfter,playerIds):null;
   await db.query(`INSERT INTO duel_match_history(match_id,room_code,match_mode,series_id,series_round,series_score,series_winner_seat,player_one_id,player_two_id,player_one_name,player_two_name,player_one_total,player_two_total,winner_seat,pot,delta_one,delta_two,reason) VALUES($1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,[crypto.randomUUID(),r.code,r.matchMode||'quickmatch',r.seriesId||null,r.series?(r.series.rounds+1):null,seriesView?JSON.stringify(seriesView):null,seriesView?.complete?(r.players.findIndex(p=>p.uid===seriesView.winnerId)+1):null,r.players[0].bot?null:r.players[0].uid,r.players[1].bot?null:r.players[1].uid,r.players[0].name,r.players[1].name,totals[0],totals[1],winnerSeat,Number(r.pot||0),deltas[0],deltas[1],reason]);
-  await db.query('COMMIT');
-  for(const row of q.rows){const p=byUid.get(String(row.id));if(p.ws){p.ws.user=row;send(p.ws,'profile',{profile:profile(row)})}}
+  await db.query('COMMIT');committed=true;
   if(seriesAfter)r.series=seriesAfter;
   r.result={winnerId:winner,reason,deltaByUid:Object.fromEntries(r.players.map((p,i)=>[p.uid,deltas[i]])),roundId:r.roundId||1,series:seriesView};
   r.phase=seriesAfter?.complete?'series_complete':'settled';r.settling=false;r.nextRoundAt=seriesAfter?.complete?null:roundDeadline();broadcast(r);
-  const rows=await leaderboard();for(const p of r.players)if(p.ws){send(p.ws,'leaderboard',{rows});send(p.ws,'history',{rows:await historyFor(p.uid)})}
   if(r.phase!=='series_complete'){if(r.aiFallback&&r.matchMode!=='series')scheduleAiNextRound(r);else scheduleNextRound(r);}
+  for(const row of q.rows){const p=byUid.get(String(row.id));if(p.ws){p.ws.user=row;send(p.ws,'profile',{profile:profile(row)})}}
+  try{const rows=await leaderboard();for(const p of r.players)if(p.ws){send(p.ws,'leaderboard',{rows});send(p.ws,'history',{rows:await historyFor(p.uid)})}}catch(refreshError){console.error('Post-settlement refresh failed',refreshError)}
  }catch(e){
-  try{await db.query('ROLLBACK')}catch{}
-  r.phase='play';r.settling=false;r.nextRoundAt=null;
-  for(const p of r.players)send(p.ws,'error',{message:'Could not settle match. Please retry.'});
-  throw e;
+  if(!committed){
+   try{await db.query('ROLLBACK')}catch{}
+   r.phase='play';r.settling=false;r.nextRoundAt=null;
+   for(const p of r.players)send(p.ws,'error',{message:'Could not settle match. Please retry.'});
+   throw e;
+  }
+  console.error('Post-commit match handling failed',e);
  }finally{db.release()}
 }
 async function leaderboard(){const q=await pool.query('SELECT username,bankroll,wins,losses,draws,net FROM duel_users ORDER BY bankroll DESC,net DESC LIMIT 20');return q.rows.map(x=>({...x,bankroll:Number(x.bankroll),wins:Number(x.wins),losses:Number(x.losses),draws:Number(x.draws),net:Number(x.net)}))}
@@ -453,7 +456,7 @@ async function handle(ws,m){
  }
  if(m.type==='join'){
   cancelPendingDemoReward(uid,'Reward cancelled because you joined a room. Rewards are only available in the lobby.');
-  if([...rooms.values()].some(x=>x.players.some(p=>p.uid===uid)))return send(ws,'error',{message:'Leave your current room first.'});const code=String(m.code||'').toUpperCase().replace(/[^A-Z0-9]/g,'');const r=rooms.get(code);if(!r||r.players.length!==1||r.phase!=='waiting')return send(ws,'error',{message:'Room not found or already full.'});
+  const code=String(m.code||'').toUpperCase().replace(/[^A-Z0-9]/g,'');const existing=findRoom(ws);if(existing){if(existing.code===code){broadcast(existing);return}return send(ws,'error',{message:'Leave your current room first.'})}const r=rooms.get(code);if(!r||r.players.length!==1||r.phase!=='waiting')return send(ws,'error',{message:'Room not found or already full.'});
   if(r.players.some(p=>p.uid===uid))return send(ws,'error',{message:'You created this room.'});
   const p={uid,name:ws.user.username,ws,cards:[],held:false};r.players.push(p);
   if(!(await startMatch(r,r.players[0],p))){r.players.pop();ws.roomCode=null;broadcast(r)}

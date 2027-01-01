@@ -6,6 +6,6 @@ function recordSeriesRound(series,ids,winnerId){if(!series||series.complete)retu
 function shouldDeferLeave(phase){return['play','settling','settled','starting'].includes(phase);}
 function roundDeadline(now=Date.now()){return Number(now)+ROUND_GRACE_MS;}
 function delayUntil(deadline,now=Date.now()){return Math.max(0,Number(deadline||now+ROUND_GRACE_MS)-Number(now));}
-function disconnectExpired(at,now=Date.now(),grace=DISCONNECT_GRACE_MS){return Number.isFinite(Number(at))&&Number(now)-Number(at)>=grace;}
+function disconnectExpired(at,now=Date.now(),grace=DISCONNECT_GRACE_MS){return at!==null&&at!==undefined&&Number.isFinite(Number(at))&&Number(now)-Number(at)>=grace;}
 function seriesResultFor(series,ids){if(!series)return null;const pids=ids.map(String);return{target:series.target,rounds:series.rounds,scoreByUid:{...series.scoreByUid},winnerId:series.winnerId,complete:!!series.complete,playerOneScore:series.scoreByUid[pids[0]]||0,playerTwoScore:series.scoreByUid[pids[1]]||0};}
 module.exports={ROUND_GRACE_MS,DISCONNECT_GRACE_MS,SERIES_WINS_TO_TAKE,winnerFromTotals,createSeries,recordSeriesRound,shouldDeferLeave,roundDeadline,delayUntil,disconnectExpired,seriesResultFor};
