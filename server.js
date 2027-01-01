@@ -7,6 +7,7 @@ const app=express();app.use(express.json({limit:'8kb'}));
 app.get('/health',(_q,s)=>s.json({ok:true,service:'chickjack-duel'}));
 app.get('/',(_q,s)=>s.sendFile(path.join(__dirname,'index.html')));
 app.get('/duel',(q,s)=>s.sendFile(path.join(__dirname,'index.html')));
+app.get('/legal',(q,s)=>s.sendFile(path.join(__dirname,'legal.html')));
 app.get('/duel/client.js',(q,s)=>s.sendFile(path.join(__dirname,'client.js')));
 app.get('/duel/config',(_q,s)=>s.json({name:'ChickJack Duel',adMode:process.env.REWARDED_AD_PROVIDER?'verified-provider-required':'disabled-demo-only'}));
 const server=http.createServer(app),wss=new WebSocket.Server({server,path:'/duel/ws',maxPayload:8192});
@@ -182,6 +183,7 @@ async function handle(ws,m){
   const username=safeName(m.username),password=String(m.password||'');
   if(!/^[A-Za-z0-9_]{3,18}$/.test(username)||password.length<8||password.length>128)return send(ws,'error',{message:'Use a 3–18 character username and password of at least 8 characters.'});
   if(m.type==='register'&&m.adult!==true)return send(ws,'error',{message:'Confirm that you are 18 or older.'});
+  if(m.type==='register'&&m.termsAccepted!==true)return send(ws,'error',{message:'Please accept the Terms of Use and review the Privacy Notice.'});
   let u;if(m.type==='register'){try{const ph=await bcrypt.hash(password,12);const q=await pool.query('INSERT INTO duel_users(username,password_hash) VALUES($1,$2) RETURNING *',[username,ph]);u=q.rows[0]}catch(e){if(e.code==='23505')return send(ws,'error',{message:'That username is already taken.'});throw e}}
   else{const q=await pool.query('SELECT * FROM duel_users WHERE lower(username)=lower($1)',[username]);u=q.rows[0];if(!u||!(await bcrypt.compare(password,u.password_hash)))return send(ws,'error',{message:'Incorrect username or password.'})}
   const t=await issueSession(u.id);ws.user=u;send(ws,'authenticated',{token:t,profile:profile(u),ads:await adsFor(u.id)});return;
