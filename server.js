@@ -35,14 +35,7 @@ async function init(){
   throw new Error('Database schema is missing. Apply the JickJack schema before starting the service.');
  }
  await pool.query('DELETE FROM duel_sessions WHERE expires_at<NOW()');
- await pool.query(`CREATE TABLE IF NOT EXISTS public.duel_match_history (
-  id bigserial PRIMARY KEY,match_id text NOT NULL UNIQUE,room_code text NOT NULL,match_mode text NOT NULL DEFAULT 'quickmatch',series_id text,series_round integer,series_score jsonb,series_winner_seat smallint,
-  player_one_id bigint REFERENCES public.duel_users(id) ON DELETE SET NULL,player_two_id bigint REFERENCES public.duel_users(id) ON DELETE SET NULL,
-  player_one_name text NOT NULL,player_two_name text NOT NULL,player_one_total integer NOT NULL,player_two_total integer NOT NULL,winner_seat smallint NOT NULL CHECK(winner_seat IN(0,1,2)),
-  pot integer NOT NULL DEFAULT 0,delta_one integer NOT NULL DEFAULT 0,delta_two integer NOT NULL DEFAULT 0,reason text NOT NULL,created_at timestamptz NOT NULL DEFAULT NOW()
- )`);
- await pool.query('CREATE INDEX IF NOT EXISTS duel_match_history_player_one_created_idx ON public.duel_match_history(player_one_id,created_at DESC)');
- await pool.query('CREATE INDEX IF NOT EXISTS duel_match_history_player_two_created_idx ON public.duel_match_history(player_two_id,created_at DESC)');
+ // duel_match_history is provisioned by migrations/20270101_match_history.sql.
 }
 async function issueSession(id){const token=crypto.randomBytes(32).toString('hex');await pool.query("INSERT INTO duel_sessions VALUES($1,$2,NOW()+INTERVAL '30 days')",[hash(token),id]);return token}
 async function getUser(token){if(typeof token!=='string'||token.length!==64)return null;const q=await pool.query(`SELECT u.* FROM duel_sessions s JOIN duel_users u ON u.id=s.user_id WHERE s.token_hash=$1 AND s.expires_at>NOW() AND (COALESCE(u.is_suspended,FALSE)=FALSE OR (u.suspended_until IS NOT NULL AND u.suspended_until<=NOW()))`,[hash(token)]);return q.rows[0]||null}
