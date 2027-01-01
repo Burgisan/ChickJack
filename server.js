@@ -14,7 +14,7 @@ app.get('/favicon.svg',(q,s)=>s.type('image/svg+xml').sendFile(path.join(__dirna
 app.get('/favicon.ico',(q,s)=>s.type('image/svg+xml').sendFile(path.join(__dirname,'favicon.svg')));
 app.get('/duel/config',(_q,s)=>s.json({name:'ChickJack Duel',adMode:process.env.REWARDED_AD_PROVIDER?'verified-provider-required':'disabled-demo-only'}));
 const server=http.createServer(app),wss=new WebSocket.Server({server,path:'/duel/ws',maxPayload:8192});
-const rooms=new Map(),queue=[];
+const rooms=new Map(),queue=[],pendingDemoRewards=new Map();
 const {createShuffledShoe}=require('./shoe');
 const hash=s=>crypto.createHmac('sha256',SESSION_SECRET).update(s).digest('hex');
 const send=(ws,type,data={})=>{if(ws?.readyState===WebSocket.OPEN)ws.send(JSON.stringify({type,...data}))};
@@ -204,7 +204,35 @@ async function handle(ws,m){
  const uid=String(ws.user.id);
  if(m.type==='profile'){const q=await pool.query('SELECT * FROM duel_users WHERE id=$1',[uid]);if(q.rows[0]){ws.user=q.rows[0];sendProfile(ws)}return}
  if(m.type==='ads'){send(ws,'ads',await adsFor(uid));return}
- if(m.type==='reward'){return send(ws,'error',{message:'Google rewarded ads are not connected yet. Once the ad provider is implemented and confirms a completed view, 300 chips will be credited.'})}
+ if(m.type==='reward'){
+  if(pendingDemoRewards.has(uid))return send(ws,'error',{message:'Your reward is already processing.'});
+  const current=await adsFor(uid);
+  if(current.left<=0)return send(ws,'error',{message:'You have used all five daily rewards.'});
+  const reward={ws,timer:null};
+  pendingDemoRewards.set(uid,reward);
+  send(ws,'demo_ad_started',{duration:5,chips:300});
+  reward.timer=setTimeout(async()=>{
+   if(pendingDemoRewards.get(uid)!==reward)return;
+   pendingDemoRewards.delete(uid);
+   const db=await pool.connect();
+   try{
+    await db.query('BEGIN');
+    const count=await db.query("SELECT COUNT(*)::int AS n FROM duel_ad_rewards WHERE user_id=$1 AND created_at>NOW()-INTERVAL '24 hours' FOR UPDATE",[uid]);
+    if(Number(count.rows[0].n)>=5){await db.query('ROLLBACK');send(ws,'error',{message:'You have used all five daily rewards.'});return;}
+    const tid='demo-'+crypto.randomBytes(18).toString('hex');
+    const updated=await db.query('UPDATE duel_users SET bankroll=bankroll+300 WHERE id=$1 RETURNING *',[uid]);
+    if(!updated.rows.length)throw Error('Player account not found.');
+    await db.query('INSERT INTO duel_ad_rewards(tid,user_id) VALUES($1,$2)',[tid,uid]);
+    await db.query('COMMIT');
+    ws.user=updated.rows[0];
+    send(ws,'profile',{profile:profile(updated.rows[0])});
+    send(ws,'demo_ad_complete',{chips:300});
+    send(ws,'ads',await adsFor(uid));
+   }catch(e){try{await db.query('ROLLBACK')}catch{};console.error('Demo reward failed',e);send(ws,'error',{message:'Could not credit the demo reward. Please try again.'})}
+   finally{db.release()}
+  },5000);
+  return;
+ }
  if(m.type==='create'){
   if([...rooms.values()].some(r=>r.players.some(p=>p.uid===uid)))return send(ws,'error',{message:'Leave your current room first.'});
   const p={uid,name:ws.user.username,ws,cards:[],held:false};let c;do{c=code()}while(rooms.has(c));const r={code:c,players:[p],deck:shuffled(),phase:'waiting',turn:null};rooms.set(c,r);ws.roomCode=c;broadcast(r);return
